@@ -9,13 +9,14 @@ import {
   state, saveRows, deleteRows, saveSettings, uid, activeFaculty, activeSubjects,
   activeUnits, faculty, subject, unit, facultyName, subjectName, facultyColor,
   subjectColor, period, holidaysOn, dayStatus,
+  hasPending, pendingCount, pushPending, clearPending,
 } from './store.js';
 import {
   buildSlots, weekdayOf, parseHM, toHM, fmtTime, fmtRange, fmtDateLong, fmtDateMed,
   DAY_NAMES, DAY_SHORT, todayKey, addDays, durationLabel,
 } from './time.js';
 import { defaultRowFor, dailyRowFor, substitutionFor } from './stats.js';
-import { normalizeEndpoint, looksLikeSheetUrl } from './api.js';
+import { normalizeEndpoint, looksLikeSheetUrl, getEndpoint } from './api.js';
 
 const busyBtn = (btn, promise, label = 'Saving…') => {
   const original = btn.textContent;
@@ -741,7 +742,7 @@ export function openScheduleSettings({ onSaved } = {}) {
   const saveBtn = h('button', { class: 'btn primary' }, 'Save schedule');
   const handle = openSheet({ title: 'Working schedule', body, foot: frag(saveBtn) });
 
-  saveBtn.addEventListener('click', () => {
+  saveBtn.addEventListener('click', async () => {
     const ds = parseHM(dayStart.value); const de = parseHM(dayEnd.value);
     const ls = parseHM(lunchStart.value); const le = parseHM(lunchEnd.value);
     if (!(de > ds)) return toast('End time must be after start time', 'err');
@@ -749,11 +750,29 @@ export function openScheduleSettings({ onSaved } = {}) {
     if (ls < ds || le > de) return toast('Lunch must be inside working hours', 'err');
     const days = dayToggles.map((l) => l.querySelector('input')).filter((c) => c.checked).map((c) => Number(c.dataset.day));
     if (!days.length) return toast('Select at least one working day', 'err');
+
+    if (hasPending()) {
+      const ok = await confirmDialog({
+        title: 'Push queued changes first?',
+        message: `You have ${pendingCount()} local change(s). Changing the period grid can misalign timetable entries that are still waiting in the queue, so push them before saving the new schedule.`,
+        confirmText: 'Push, then save',
+        cancelText: 'Cancel',
+      });
+      if (!ok) return;
+      try {
+        await busyBtn(saveBtn, pushPending(), 'Pushing…');
+        toast('Queued changes pushed', 'ok');
+      } catch (e) {
+        toast(e.message || 'Could not push', 'err');
+        return;
+      }
+    }
+
     busyBtn(saveBtn, saveSettings({
       workingDays: days, dayStart: dayStart.value, dayEnd: dayEnd.value,
       lunchStart: lunchStart.value, lunchEnd: lunchEnd.value, slotMinutes: Number(slotLen.value),
     }), 'Saving…')
-      .then(() => { toast('Schedule saved', 'ok'); handle.close(true); onSaved?.(); })
+      .then(() => { toast('Schedule saved locally', 'ok'); handle.close(true); onSaved?.(); })
       .catch((e) => toast(e.message, 'err'));
   });
 }
@@ -807,7 +826,18 @@ export function openConnection({ onDone } = {}) {
 
   saveBtn.addEventListener('click', async () => {
     const raw = normalizeEndpoint(endpoint.value);
+    const previous = getEndpoint();
     if (!raw) {
+      if (hasPending()) {
+        const ok = await confirmDialog({
+          title: 'Discard local changes?',
+          message: `${pendingCount()} change(s) have not been pushed to the current sheet. Disconnecting will discard them.`,
+          confirmText: 'Discard and disconnect',
+          danger: true,
+        });
+        if (!ok) return;
+        clearPending();
+      }
       localStorage.removeItem('tt.endpoint');
       onDone?.();
       handle.close(true);
@@ -815,6 +845,18 @@ export function openConnection({ onDone } = {}) {
     }
     if (!/^https:\/\//.test(raw)) return toast('URL must start with https://', 'err');
     if (looksLikeSheetUrl(raw)) return toast('That is the spreadsheet link. Use the Apps Script Web App URL that ends with /exec.', 'err');
+
+    if (hasPending() && raw !== previous) {
+      const ok = await confirmDialog({
+        title: 'Unpushed changes for the current sheet',
+        message: `${pendingCount()} local change(s) belong to the sheet you are leaving. They cannot be pushed to the new sheet, so they will be discarded.`,
+        confirmText: 'Switch and discard',
+        danger: true,
+      });
+      if (!ok) return;
+      clearPending();
+    }
+
     busyBtn(saveBtn, (async () => {
       localStorage.setItem('tt.endpoint', raw);
       localStorage.setItem('tt.key', key.value.trim());

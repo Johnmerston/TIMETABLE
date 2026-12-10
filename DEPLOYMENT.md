@@ -97,7 +97,21 @@ The app wipes its local cache and loads the new sheet. Nothing is hard-coded, so
 
 ---
 
-## Everyday use in the sheet
+## Pushing queued changes (v1.1.0)
+
+The app now keeps edits on the device and sends them to the sheet in one request when you press **Push**. This needs the `batch` action in the deployed script.
+
+1. Open the sheet → **Extensions → Apps Script**.
+2. Replace the whole file with the current [`Code.gs`](apps-script/Code.gs).
+3. **Deploy → Manage deployments → pencil icon → Version: New version → Deploy.**
+   The `/exec` URL does not change.
+4. Reload the app. **Settings → About** should show *Apps Script v1.1.0*.
+
+If you skip this step the app still works: it detects the older API and sends each queued change separately, and the pending bar tells you the deployment is outdated.
+
+---
+
+## Real-world use in the sheet
 
 The **Timetable** menu in the spreadsheet offers:
 
@@ -115,6 +129,7 @@ You can also edit rows by hand, but the app is the safer way: it validates refer
 | --- | --- | --- |
 | “Unexpected response from Apps Script” | Deployment access is not **Anyone**, or you used the `/dev` URL | Re-deploy with *Who has access: Anyone*; use the `/exec` URL |
 | Redirected to a Google login page | Same as above | Same as above |
+| Push sends changes one at a time / takes very long | Deployed Code.gs is older than v1.1.0 | Paste the new `Code.gs`, redeploy as a **new version** of the same deployment |
 | “Worksheet "Settings" is missing” | `setupDatabase()` has not run | Run it from the editor or the sheet menu |
 | “The sheet is busy with another save” | Two devices saved at the same moment | Wait a second and retry; the lock is automatic |
 | “Invalid access key” | A key is set in Script properties but not in the app | Enter the same key in Settings → Connection |

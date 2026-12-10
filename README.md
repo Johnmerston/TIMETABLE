@@ -28,6 +28,22 @@ Data model highlights:
 
 ---
 
+## Edits are local until you push
+
+Apps Script round trips take a few seconds each. To avoid paying that cost for every tap, the app stages changes on the device:
+
+- Every edit (slot, substitution, holiday, extra class, faculty, settings) applies **instantly** and updates the trackers immediately.
+- A bar above the tab bar shows **“N local changes not in sheet”** with **Push** and **Discard**.
+- **Push** sends all queued changes in **one request** using the backend’s `batch` action. One 5–10 second wait, however many edits you made.
+- The queue survives closing the app. It is stored in `localStorage`, bound to the current Web App URL, and is never overwritten by a background refresh.
+- While changes are queued, automatic sync is paused so a pull cannot erase your edits.
+- A failed push (offline or validation) keeps the queue intact; fix the record and push again.
+- If the deployed script is older than v1.1.0, the app falls back to sending changes one at a time and tells you to redeploy.
+
+The queue is per device: another phone sees your changes only after you push.
+
+---
+
 ## Repository layout
 
 ```
@@ -103,6 +119,9 @@ Then open `http://localhost:8080/`. ES modules require HTTP, so opening `index.h
 
 ## Data safety
 
-- Google Sheets is the source of truth. The app keeps a **read cache** in `localStorage` so the timetable still opens offline; writes are blocked with a clear error when offline.
-- **Settings → Export backup** downloads every sheet as JSON. **Restore backup** replaces the sheet contents.
+- Google Sheets is the source of truth. The app keeps a **read cache** in `localStorage` so the timetable still opens offline.
+- Edits are staged locally until you press **Push**. The queue is persisted on the device, survives reloads, and is never touched by background sync.
+- Pushing is all-or-nothing on the server: if one queued record is invalid, nothing is written and the queue stays intact.
+- **Settings → Export backup** downloads every sheet as JSON (including local edits). **Restore backup** replaces the sheet contents and is blocked while a queue exists.
 - Deletes are soft where it matters: faculty, subjects and units used by records are deactivated instead of removed, so historical hours keep their names and colours.
+- Switching the Apps Script URL discards the queue for the previous sheet, after a confirmation.

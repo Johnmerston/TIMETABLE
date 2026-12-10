@@ -20,7 +20,7 @@
  * Script properties) and the frontend will send it as `key` on every request.
  */
 
-var APP_VERSION = '1.0.0';
+var APP_VERSION = '1.1.0';
 var API_KEY_PROPERTY = 'API_KEY';
 var LOCK_TIMEOUT_MS = 30000;
 
@@ -117,6 +117,9 @@ function handle(payload) {
     case 'delete':
       return deleteAction(payload, db);
 
+    case 'batch':
+      return batchAction(payload, db);
+
     case 'replaceAll':
       return replaceAllAction(payload);
 
@@ -210,8 +213,94 @@ function deleteAction(payload, db) {
   });
 }
 
-function replaceAllAction(payload) {
-  var data = payload.data;
+/* One request, many changes. Ops are applied in order to one in-memory copy of
+   the database, validated against the evolving data, then the touched sheets
+   are written once. All-or-nothing: nothing is written if any op is invalid. */
+function batchAction(payload, db) {
+  var ops = payload.ops;
+  if (!Array.isArray(ops) || !ops.length) throw apiError('No operations supplied', 'BAD_INPUT');
+
+  return withLock(function () {
+    var live = readAll();
+    var touched = {};
+    var errors = [];
+    var applied = 0;
+    var deleted = 0;
+    var now = new Date().toISOString();
+
+    ops.forEach(function (op, oi) {
+      var sheet = String((op && op.sheet) || '');
+      var kind = String((op && op.op) || (op && op.ids ? 'delete' : 'upsert'));
+      var label = 'Operation ' + (oi + 1) + ' (' + (sheet || 'none') + '): ';
+      if (!SCHEMA[sheet]) { errors.push(label + 'unknown sheet'); return; }
+
+      if (kind === 'upsert') {
+        var rows = Array.isArray(op.row) ? op.row : [op.row];
+        rows.forEach(function (raw) {
+          if (!raw) { errors.push(label + 'missing row'); return; }
+          var row = sanitizeRow(sheet, raw);
+          var key = primaryKey(sheet, row);
+          if (!key) { errors.push(label + 'missing ' + primaryField(sheet)); return; }
+
+          var before = errors.length;
+          validateRow(sheet, row, live, errors, oi);
+          if (errors.length > before) {
+            for (var e = before; e < errors.length; e++) errors[e] = label + errors[e];
+            return;
+          }
+
+          var field = primaryField(sheet);
+          var index = -1;
+          for (var i = 0; i < live[sheet].length; i++) {
+            if (String(live[sheet][i][field]) === key) { index = i; break; }
+          }
+          if (index >= 0) row.createdAt = live[sheet][index].createdAt || now;
+          else row.createdAt = now;
+          row.updatedAt = now;
+
+          if (index >= 0) live[sheet][index] = row;
+          else live[sheet].push(row);
+
+          touched[sheet] = true;
+          applied++;
+        });
+      } else if (kind === 'delete') {
+        var ids = [].concat(op.ids || []);
+        var lookup = {};
+        ids.forEach(function (id) { lookup[String(id)] = true; });
+        var idField = primaryField(sheet);
+        var kept = [];
+        for (var j = 0; j < live[sheet].length; j++) {
+          var record = live[sheet][j];
+          if (lookup[String(record[idField])]) deleted++;
+          else kept.push(record);
+        }
+        live[sheet] = kept;
+        touched[sheet] = true;
+      } else {
+        errors.push(label + 'unknown operation ' + kind);
+      }
+    });
+
+    if (errors.length) throw apiError(errors.join('\n'), 'VALIDATION');
+
+    Object.keys(touched).forEach(function (sheet) {
+      assertUnique(sheet, indexRows(sheet, live[sheet]));
+      writeSheet(sheet, live[sheet]);
+    });
+
+    return {
+      ok: true,
+      applied: applied,
+      deleted: deleted,
+      sheets: Object.keys(touched),
+      data: live,
+      meta: { version: APP_VERSION, now: now }
+    };
+  });
+}
+
+function replaceAllAction(payload) {  var data = payload.data;
   if (!data || typeof data !== 'object') throw apiError('No data supplied', 'BAD_INPUT');
 
   return withLock(function () {

@@ -3,6 +3,7 @@ import {
 } from './ui.js';
 import {
   state, readCache, sync, subscribe, isConfigured, period,
+  hasPending, pendingCount, pendingSummary, pushPending, discardPending,
 } from './store.js';
 import { getEndpoint, onBusy } from './api.js';
 import { openConnection } from './dialogs.js';
@@ -24,6 +25,76 @@ const VIEWS = { today: todayView, timetable: timetableView, trackers: trackersVi
 let current = 'today';
 let lastSyncAt = 0;
 let booted = false;
+
+/* --------------------------------------------------------------------------
+   Pending-changes bar
+-------------------------------------------------------------------------- */
+const pendingRefs = {};
+const pendingBar = h('div', { class: 'pendingbar', style: { display: 'none' } },
+  h('span', { class: 'pd-dot' }),
+  h('div', { class: 'grow', style: { minWidth: 0 } },
+    h('div', { class: 'pd-title', ref: 'title' }, ''),
+    h('div', { class: 'pd-sub', ref: 'sub' }, '')),
+  (pendingRefs.discard = h('button', {
+    class: 'icon-btn bare pd-x', title: 'Discard local changes', 'aria-label': 'Discard local changes',
+    onClick: discardWithConfirm,
+  }, h('span', { html: icon('close') }))),
+  (pendingRefs.push = h('button', { class: 'btn sm primary', onClick: () => doPush(true) }, 'Push'))
+);
+pendingRefs.title = pendingBar.querySelector('.pd-title');
+pendingRefs.sub = pendingBar.querySelector('.pd-sub');
+document.body.appendChild(pendingBar);
+
+function updatePendingBar() {
+  const n = pendingCount();
+  const tabbar = document.getElementById('tabbar');
+  const show = n > 0 && !!getEndpoint() && tabbar && tabbar.style.display !== 'none';
+  pendingBar.style.display = show ? 'flex' : 'none';
+  document.body.classList.toggle('has-pending', show);
+  if (!show) return;
+  pendingRefs.title.textContent = `${n} local change${n === 1 ? '' : 's'} not in sheet`;
+  pendingRefs.sub.textContent = state.pushing
+    ? 'Pushing to the sheet…'
+    : (state.pushError ? String(state.pushError).split('\n')[0] : pendingSummary());
+  pendingRefs.push.disabled = state.pushing;
+  pendingRefs.discard.disabled = state.pushing;
+  pendingRefs.push.textContent = state.pushing ? 'Pushing…' : 'Push';
+}
+
+async function doPush(announce = false) {
+  if (!hasPending() || state.pushing) return;
+  try {
+    const res = await pushPending();
+    const n = res?.pushed || 0;
+    if (announce && n) toast(`${n} change${n === 1 ? '' : 's'} pushed to the sheet`, 'ok');
+    if (res?.outdated) {
+      toast('Your Apps Script is an older version, so changes were sent one at a time. Update Code.gs for a single-request push.', 'err', 8000);
+    }
+    lastSyncAt = Date.now();
+  } catch (err) {
+    if (announce) toast(err.message || 'Push failed', 'err', 7000);
+  } finally {
+    updatePendingBar();
+  }
+}
+
+async function discardWithConfirm() {
+  const n = pendingCount();
+  if (!n) return;
+  const ok = await confirmDialog({
+    title: 'Discard local changes?',
+    message: `${n} change${n === 1 ? '' : 's'} have not reached the sheet yet. Discarding reloads the last saved state and loses those edits.`,
+    confirmText: 'Discard changes',
+    danger: true,
+  });
+  if (!ok) return;
+  const hadCache = discardPending();
+  notifyLocal();
+  toast('Local changes discarded', 'ok');
+  if (!hadCache && getEndpoint()) await doSync(false);
+}
+
+function notifyLocal() { updatePendingBar(); renderApp(); }
 
 /* -------------------------------------------------------------------------- */
 function parseHash() {
@@ -83,17 +154,20 @@ function buildTabbar() {
 function setTopbar({ title, sub, actions }) {
   const bar = document.getElementById('topbar');
   clear(bar);
+  const pending = hasPending();
   const row = h('div', { class: 'topbar-row' },
     h('div', { style: { minWidth: 0 } },
       h('h1', { class: 'truncate' }, title || ''),
       sub ? h('div', { class: 'sub truncate' }, sub) : null),
     h('div', { class: 'topbar-actions' },
-      state.syncing ? h('span', { class: 'spinner', style: { color: 'var(--ink-3)' } }) : null,
+      state.pushing || state.syncing ? h('span', { class: 'spinner', style: { color: 'var(--ink-3)' } }) : null,
       ...(actions || []),
       h('button', {
-        class: 'icon-btn bare', title: 'Sync now', 'aria-label': 'Sync now',
-        onClick: () => doSync(true),
-      }, h('span', { html: icon('refresh') }))
+        class: `icon-btn bare ${pending ? 'has-badge' : ''}`,
+        title: pending ? 'Push pending changes' : 'Sync now',
+        'aria-label': pending ? 'Push pending changes' : 'Sync now',
+        onClick: () => { if (pending) doPush(true); else doSync(true); },
+      }, h('span', { html: icon(pending ? 'upload' : 'refresh') }))
     )
   );
   bar.appendChild(row);
@@ -132,6 +206,7 @@ function renderApp() {
   document.getElementById('tabbar').style.display = '';
   screen.classList.remove('no-tabbar');
   buildTabbar();
+  updatePendingBar();
   requestAnimationFrame(() => window.scrollTo(0, current === parseHash() ? y : 0));
 }
 
@@ -151,6 +226,7 @@ function offlineBanner() {
 
 async function doSync(loud = false) {
   if (!getEndpoint()) { renderOnboarding(); return; }
+  if (hasPending()) { await doPush(loud); return; }
   try {
     await sync();
     lastSyncAt = Date.now();
@@ -169,6 +245,8 @@ function renderOnboarding() {
   const tabbar = document.getElementById('tabbar');
   tabbar.style.display = 'none';
   screen.classList.add('no-tabbar');
+  pendingBar.style.display = 'none';
+  document.body.classList.remove('has-pending');
 
   clear(bar);
   bar.appendChild(h('div', { class: 'topbar-row' },
@@ -236,14 +314,33 @@ async function boot() {
   if (!getEndpoint()) { booted = false; renderOnboarding(); return; }
 
   const hadCache = readCache();
-  if (hadCache) renderApp();
-  else {
+  if (hadCache) {
+    // Cached data is the last state we saw on the sheet; queued local edits
+    // were replayed on top of it by readCache().
+    if (hasPending()) state.offline = !navigator.onLine;
+    renderApp();
+  } else {
     const screen = document.getElementById('screen');
     clear(screen);
     screen.appendChild(h('div', { class: 'card', style: { marginTop: '20px' } },
       h('div', { class: 'row', style: { gap: '10px' } },
         h('span', { class: 'spinner', style: { color: 'var(--brand)' } }),
         h('div', { class: 'strong small' }, 'Loading your timetable…'))));
+  }
+
+  // Register the service worker for the home-screen experience.
+  if ('serviceWorker' in navigator && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+    navigator.serviceWorker.register('sw.js').catch(() => { /* offline shell optional */ });
+  }
+
+  if (hasPending()) {
+    // Never pull over unpushed edits. If there is no cache at all, fetch once
+    // and replay the queue on top.
+    if (!hadCache) {
+      try { await sync({ allowPending: true, silent: true }); lastSyncAt = Date.now(); } catch { /* keep working offline */ }
+    }
+    renderApp();
+    return;
   }
 
   try {
@@ -254,11 +351,6 @@ async function boot() {
     if (!hadCache) renderBootError(err);
     else renderApp();
   }
-
-  // Register the service worker for the home-screen experience.
-  if ('serviceWorker' in navigator && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
-    navigator.serviceWorker.register('sw.js').catch(() => { /* offline shell optional */ });
-  }
 }
 
 function renderBootError(err) {
@@ -266,6 +358,8 @@ function renderBootError(err) {
   const bar = document.getElementById('topbar');
   document.getElementById('tabbar').style.display = 'none';
   screen.classList.add('no-tabbar');
+  pendingBar.style.display = 'none';
+  document.body.classList.remove('has-pending');
   clear(bar);
   bar.appendChild(h('div', { class: 'topbar-row' }, h('h1', {}, 'Connection problem')));
 
@@ -291,6 +385,7 @@ function renderBootError(err) {
 function tick() {
   if (document.hidden) return;
   if (!getEndpoint() || !state.loaded) return;
+  if (hasPending()) return;               // never pull over local edits
   if (Date.now() - lastSyncAt < 60000) return;
   if (hasOpenSheet()) return;
   lastSyncAt = Date.now();
@@ -300,10 +395,19 @@ function tick() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 window.addEventListener('focus', tick);
 window.addEventListener('online', () => { toast('Back online', 'ok'); doSync(false); });
-window.addEventListener('offline', () => toast('You are offline — cached data only', 'err'));
+window.addEventListener('offline', () => toast('You are offline — changes stay on this device until you push', 'err'));
+
+window.addEventListener('beforeunload', (e) => {
+  if (hasPending()) {
+    e.preventDefault();
+    e.returnValue = 'You have changes that have not been pushed to the sheet.';
+    return e.returnValue;
+  }
+});
 
 subscribe(() => {
   // Data changes from dialogs: refresh the active screen unless a sheet is open.
+  updatePendingBar();
   if (!hasOpenSheet()) renderApp();
 });
 

@@ -186,6 +186,52 @@ a { color: var(--brand); text-decoration: none; }
 .icon-btn svg { width: 19px; height: 19px; }
 .icon-btn:active { transform: scale(.94); }
 .icon-btn.bare { border-color: transparent; background: transparent; }
+.icon-btn.has-badge { position: relative; }
+.icon-btn.has-badge:after {
+  content: "";
+  position: absolute;
+  top: 7px; right: 8px;
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+/* Pending changes bar ------------------------------------------------------ */
+.pendingbar {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(var(--tabbar-h) + var(--safe-b) + 8px);
+  width: calc(100% - 24px);
+  max-width: 536px;
+  z-index: 28;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px 9px 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--line-strong);
+  border-radius: 15px;
+  box-shadow: 0 -2px 8px rgba(16, 24, 40, .08), 0 -10px 34px rgba(16, 24, 40, .16);
+  animation: pendingin .22s cubic-bezier(.2, .8, .2, 1);
+}
+@keyframes pendingin { from { transform: translate(-50%, 14px); opacity: 0; } }
+.pendingbar .pd-dot {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent);
+  flex: none;
+  animation: pulse 1.8s ease-in-out infinite;
+}
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--warn) 8%, transparent); } }
+.pendingbar .pd-title { font-size: 12.5px; font-weight: 700; letter-spacing: -.01em; }
+.pendingbar .pd-sub { font-size: 10.5px; color: var(--ink-3); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pendingbar .pd-x { width: 30px; height: 30px; }
+.pendingbar .pd-x svg { width: 15px; height: 15px; }
+.pendingbar .btn { flex: none; }
+body.has-pending .screen { padding-bottom: calc(var(--tabbar-h) + var(--safe-b) + 104px); }
+body.has-pending .toasts { bottom: calc(var(--tabbar-h) + var(--safe-b) + 96px); }
 
 /* Cards ------------------------------------------------------------------- */
 .card {

@@ -1,5 +1,5 @@
 import { call, getEndpoint, ApiError } from './api.js';
-import { buildSlots, todayKey, ts } from './time.js';
+import { buildSlots, todayKey, ts, setTimeFormat } from './time.js';
 
 export const SHEETS = {
   Settings: ['key', 'value', 'updatedAt'],
@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS = {
 };
 
 const LS_CACHE = 'tt.cache.v1';
+const LS_PENDING = 'tt.pending.v1';
 
 export function emptyData() {
   return {
@@ -52,18 +53,150 @@ export const state = {
   loaded: false,
   offline: false,
   syncing: false,
+  pushing: false,
+  pushError: '',
   error: '',
   cacheAt: 0,
   endpoint: '',
+  backendVersion: '',
 };
 
+/* --------------------------------------------------------------------------
+   Pending (local) changes
+-------------------------------------------------------------------------- */
+let pending = [];
+let pendingSeq = 0;
+let pendingLoaded = false;
+
+const keyField = (sheet) => (sheet === 'Settings' ? 'key' : 'id');
+const rowKeyOf = (sheet, row) => `${sheet}|${row ? row[keyField(sheet)] : ''}`;
+
+function loadPending() {
+  if (pendingLoaded) return;
+  pendingLoaded = true;
+  try {
+    const raw = localStorage.getItem(LS_PENDING);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.ops)) return;
+    if (parsed.endpoint !== getEndpoint()) {
+      // The queue belongs to a different sheet. Keep it only if no sheet is
+      // connected at all (e.g. the endpoint was cleared by mistake).
+      if (getEndpoint()) localStorage.removeItem(LS_PENDING);
+      return;
+    }
+    pending = parsed.ops.map((op) => ({ ...op, seq: ++pendingSeq }));
+  } catch {
+    pending = [];
+  }
+}
+
+function persistPending() {
+  try {
+    if (!pending.length) {
+      localStorage.removeItem(LS_PENDING);
+      return;
+    }
+    localStorage.setItem(LS_PENDING, JSON.stringify({
+      endpoint: getEndpoint(),
+      savedAt: new Date().toISOString(),
+      ops: pending.map(({ seq, ...rest }) => rest),
+    }));
+  } catch {
+    /* storage full — the in-memory queue still works for this session */
+  }
+}
+
+export function pendingCount() { loadPending(); return pending.length; }
+export function hasPending() { return pendingCount() > 0; }
+export function pendingSheets() {
+  loadPending();
+  const out = {};
+  pending.forEach((op) => { out[op.sheet] = (out[op.sheet] || 0) + 1; });
+  return out;
+}
+export function pendingSummary() {
+  return Object.entries(pendingSheets())
+    .map(([sheet, n]) => `${String(sheet).replace(/_/g, ' ')}: ${n}`)
+    .join(' · ');
+}
+export function clearPending() {
+  pending = [];
+  state.pushError = '';
+  persistPending();
+  notify();
+}
+
+function applyUpsert(sheet, raw) {
+  const list = state.data[sheet];
+  if (!list) return;
+  const field = keyField(sheet);
+  const key = String(raw[field]);
+  const now = new Date().toISOString();
+  const i = list.findIndex((r) => String(r[field]) === key);
+  if (i >= 0) list[i] = { ...list[i], ...raw, createdAt: list[i].createdAt || now, updatedAt: now };
+  else list.push({ ...raw, createdAt: now, updatedAt: now });
+}
+
+function applyDelete(sheet, id) {
+  const list = state.data[sheet];
+  if (!list) return;
+  const field = keyField(sheet);
+  state.data[sheet] = list.filter((r) => String(r[field]) !== String(id));
+}
+
+function queueUpsert(sheet, rows) {
+  const list = [].concat(rows);
+  const now = new Date().toISOString();
+  list.forEach((raw) => {
+    if (!raw) return;
+    const key = rowKeyOf(sheet, raw);
+    applyUpsert(sheet, raw);
+    pending = pending.filter((p) => p.key !== key);
+    pending.push({ key, seq: ++pendingSeq, sheet, op: 'upsert', row: { ...raw }, ts: now });
+  });
+  if (sheet === 'Settings') refreshSettings();
+  persistPending();
+}
+
+function queueDelete(sheet, ids) {
+  const list = [].concat(ids);
+  list.forEach((id) => {
+    const key = `${sheet}|${id}`;
+    pending = pending.filter((p) => p.key !== key);
+    applyDelete(sheet, id);
+    // Always queue the delete: a delete of a row that never reached the sheet
+    // is a harmless no-op, while skipping it could lose a real deletion.
+    pending.push({ key, seq: ++pendingSeq, sheet, op: 'delete', ids: [String(id)], ts: new Date().toISOString() });
+  });
+  if (sheet === 'Settings') refreshSettings();
+  persistPending();
+}
+
+function replayPending() {
+  loadPending();
+  if (!pending.length) return;
+  pending.slice().sort((a, b) => a.seq - b.seq).forEach((op) => {
+    if (op.op === 'upsert' && op.row) applyUpsert(op.sheet, op.row);
+    else if (op.op === 'delete' && op.ids) op.ids.forEach((id) => applyDelete(op.sheet, id));
+  });
+  refreshSettings();
+}
+
+/* --------------------------------------------------------------------------
+   State plumbing
+-------------------------------------------------------------------------- */
 const listeners = new Set();
 export function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function notify() { listeners.forEach((fn) => { try { fn(state); } catch (e) { console.error(e); } }); }
 
+function refreshSettings() {
+  state.settings = parseSettings(state.data.Settings);
+  setTimeFormat(state.settings.use12Hour);
+}
+
 function parseSettings(rows) {
-  const out = { ...DEFAULT_SETTINGS };
-  (rows || []).forEach((r) => {
+  const out = { ...DEFAULT_SETTINGS };  (rows || []).forEach((r) => {
     if (!r || !r.key) return;
     let v = r.value;
     if (typeof v === 'string') {
@@ -83,7 +216,7 @@ function parseSettings(rows) {
 export function applyData(data) {
   state.data = { ...emptyData(), ...(data || {}) };
   Object.keys(SHEETS).forEach((k) => { if (!Array.isArray(state.data[k])) state.data[k] = []; });
-  state.settings = parseSettings(state.data.Settings);
+  refreshSettings();
   state.loaded = true;
   state.offline = false;
   state.error = '';
@@ -103,8 +236,9 @@ function writeCache() {
   } catch { /* storage full — not fatal */ }
 }
 
-export function readCache() {
+export function readCache({ markOffline = true } = {}) {
   try {
+    loadPending();
     const raw = localStorage.getItem(LS_CACHE);
     if (!raw) return false;
     const parsed = JSON.parse(raw);
@@ -112,10 +246,11 @@ export function readCache() {
     if (parsed.endpoint && parsed.endpoint !== getEndpoint()) return false;
     state.data = { ...emptyData(), ...parsed.data };
     Object.keys(SHEETS).forEach((k) => { if (!Array.isArray(state.data[k])) state.data[k] = []; });
-    state.settings = parseSettings(state.data.Settings);
+    refreshSettings();
+    replayPending();
     state.cacheAt = parsed.at || 0;
     state.loaded = true;
-    state.offline = true;
+    if (markOffline) state.offline = true;
     return true;
   } catch {
     return false;
@@ -126,15 +261,21 @@ export function clearCache() {
   localStorage.removeItem(LS_CACHE);
 }
 
-export async function sync({ silent = false } = {}) {
+export async function sync({ silent = false, allowPending = false } = {}) {
   if (!getEndpoint()) return null;
   if (state.syncing) return null;
+  loadPending();
+  if (pending.length && !allowPending) {
+    throw new ApiError('You have unpushed changes. Push or discard them before refreshing from the sheet.', 'PENDING');
+  }
   state.syncing = true;
   if (!silent) notify();
   try {
     const res = await call('getAll');
     state.syncing = false;
+    if (res && res.meta && res.meta.version) state.backendVersion = res.meta.version;
     applyData(res.data);
+    if (allowPending) { replayPending(); notify(); }
     return res;
   } catch (err) {
     state.syncing = false;
@@ -146,39 +287,114 @@ export async function sync({ silent = false } = {}) {
 }
 
 /* --------------------------------------------------------------------------
-   Mutations. The Apps Script responds with the full dataset after every
-   write, so the UI is never stale and no second round-trip is needed.
+   Mutations — applied locally and queued, then pushed in one request.
 -------------------------------------------------------------------------- */
-async function write(action, payload) {
-  if (!getEndpoint()) throw new ApiError('Connect a Google Sheet first.', 'NO_ENDPOINT');
-  const res = await call(action, payload);
-  if (res && res.data) applyData(res.data);
-  else await sync();
-  return res;
-}
-
-export function uid(prefix) {
-  return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-}
-
-export async function saveRows(sheet, rows) {
+export function saveRows(sheet, rows) {
   if (!SHEETS[sheet]) throw new Error(`Unknown sheet ${sheet}`);
-  return write('upsert', { sheet, rows });
+  queueUpsert(sheet, rows);
+  notify();
+  return Promise.resolve({ queued: true });
 }
 
-export async function deleteRows(sheet, ids) {
-  return write('delete', { sheet, ids: [].concat(ids) });
+export function deleteRows(sheet, ids) {
+  if (!SHEETS[sheet]) throw new Error(`Unknown sheet ${sheet}`);
+  queueDelete(sheet, ids);
+  notify();
+  return Promise.resolve({ queued: true });
 }
 
-export async function saveSettings(patch) {
+export async function saveSettings(patch, { push = false } = {}) {
   const rows = Object.entries(patch).map(([key, value]) => ({
     key,
     value: typeof value === 'object' ? JSON.stringify(value) : String(value),
   }));
-  const res = await write('upsert', { sheet: 'Settings', rows });
+  queueUpsert('Settings', rows);
   state.settings = { ...state.settings, ...patch };
   notify();
-  return res;
+  if (push) await pushPending();
+  return { queued: true };
+}
+
+export async function pushPending() {
+  loadPending();
+  if (!pending.length) return { pushed: 0 };
+  if (!getEndpoint()) throw new ApiError('Connect a Google Sheet before pushing.', 'NO_ENDPOINT');
+  if (state.pushing) return { pushed: 0 };
+
+  const sending = pending.slice();
+  state.pushing = true;
+  state.pushError = '';
+  notify();
+
+  let result;
+  try {
+    const ops = sending.map((op) => (op.op === 'upsert'
+      ? { sheet: op.sheet, op: 'upsert', row: op.row }
+      : { sheet: op.sheet, op: 'delete', ids: op.ids }));
+    let res;
+    let outdated = false;
+    try {
+      res = await call('batch', { ops }, { timeout: 45000 });
+    } catch (err) {
+      if (err.code === 'BAD_ACTION') {
+        // Older Apps Script deployment: push one at a time instead.
+        outdated = true;
+        res = await pushOneByOne(sending);
+      } else {
+        throw err;
+      }
+    }
+
+    if (!res || !res.data) {
+      throw new ApiError('The Apps Script did not return the sheet contents. Redeploy the latest Code.gs.', 'BAD_RESPONSE');
+    }
+    pending = pending.filter((p) => !sending.includes(p));
+    persistPending();
+    state.pushing = false;
+    if (res.meta && res.meta.version) state.backendVersion = res.meta.version;
+    applyData(res.data);
+    if (pending.length) { replayPending(); notify(); }
+    result = {
+      pushed: sending.length,
+      outdated,
+      remaining: pending.length,
+      applied: res.applied || sending.length,
+    };
+    return result;
+  } catch (err) {
+    state.pushing = false;
+    state.pushError = err.message || 'Push failed';
+    notify();
+    throw err;
+  }
+}
+
+async function pushOneByOne(ops) {
+  let last = null;
+  for (const op of ops) {
+    if (op.op === 'upsert') {
+      last = await call('upsert', { sheet: op.sheet, rows: [op.row] }, { timeout: 45000 });
+    } else {
+      last = await call('delete', { sheet: op.sheet, ids: op.ids }, { timeout: 45000 });
+    }
+  }
+  return last;
+}
+
+export function discardPending() {
+  pending = [];
+  state.pushError = '';
+  persistPending();
+  const hadCache = readCache({ markOffline: !navigator.onLine });
+  if (!hadCache) state.data = emptyData();
+  refreshSettings();
+  state.offline = !navigator.onLine;
+  notify();
+  return hadCache;
+}
+
+export function uid(prefix) {
+  return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 }
 
 /* --------------------------------------------------------------------------

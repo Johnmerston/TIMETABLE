@@ -7,6 +7,9 @@ export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', '
 
 const pad = (n) => String(n).padStart(2, '0');
 
+let USE_12H = true;
+export function setTimeFormat(v) { USE_12H = v !== false; }
+
 export function parseHM(hm) {
   if (typeof hm !== 'string') return 0;
   const m = hm.match(/^(\d{1,2}):(\d{2})/);
@@ -19,8 +22,9 @@ export function toHM(mins) {
   return `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
 }
 
-export function fmtTime(mins, use12 = true) {
-  if (!use12) return toHM(mins);
+export function fmtTime(mins, use12) {
+  const show = use12 === undefined ? USE_12H : use12;
+  if (!show) return toHM(mins);
   let h = Math.floor(mins / 60);
   const m = Math.round(mins % 60);
   const ap = h >= 12 ? 'PM' : 'AM';
@@ -28,7 +32,7 @@ export function fmtTime(mins, use12 = true) {
   return m === 0 ? `${h} ${ap}` : `${h}:${pad(m)} ${ap}`;
 }
 
-export function fmtRange(start, end, use12 = true) {
+export function fmtRange(start, end, use12) {
   return `${fmtTime(start, use12)} – ${fmtTime(end, use12)}`;
 }
 

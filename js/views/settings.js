@@ -5,7 +5,7 @@ import {
 import {
   state, saveSettings, saveRows, deleteRows, activeFaculty, activeSubjects,
   faculty, subject, unit, facultyColor, subjectColor, facultyName, subjectName,
-  period, clearCache, sync, isConfigured,
+  period, clearCache, sync, isConfigured, hasPending, pendingCount, pushPending, discardPending,
 } from '../store.js';
 import { call, getEndpoint, looksLikeSheetUrl } from '../api.js';
 import {
@@ -15,7 +15,7 @@ import {
 import { fmtDateMed, fmtRange, fmtTime, todayKey, parseHM, DAY_NAMES } from '../time.js';
 import { buildSlots } from '../time.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 export function render({ onNavigate } = {}) {
   const body = h('div', {});
@@ -163,8 +163,28 @@ export function render({ onNavigate } = {}) {
   body.appendChild(beh);
 
   /* Data ------------------------------------------------------------------ */
+  const queued = pendingCount();
   body.appendChild(h('div', { class: 'section-title' }, 'Data'));
   body.appendChild(h('div', { class: 'list' },
+    queued ? item('upload', 'Push queued changes', 'Send every local change to the sheet in one request', async () => {
+      try {
+        const res = await pushPending();
+        toast(`${res.pushed} change${res.pushed === 1 ? '' : 's'} pushed`, 'ok');
+        rerender();
+      } catch (e) { toast(e.message, 'err'); }
+    }, `${queued} waiting`) : null,
+    queued ? item('trash', 'Discard queued changes', 'Reload the last state saved to the sheet', async () => {
+      const ok = await confirmDialog({
+        title: 'Discard local changes?',
+        message: `${queued} change(s) have not reached the sheet. They will be lost.`,
+        confirmText: 'Discard',
+        danger: true,
+      });
+      if (!ok) return;
+      discardPending();
+      toast('Local changes discarded', 'ok');
+      rerender();
+    }) : null,
     item('download', 'Export backup', 'Download all sheets as JSON', () => exportBackup()),
     item('upload', 'Restore backup', 'Replace the sheet contents from a JSON file', () => restoreBackup(rerender)),
     item('link', 'Open Google Sheet', sheetLink() ? shortUrl(sheetLink()) : 'Set spreadsheet link', () => {
@@ -172,6 +192,7 @@ export function render({ onNavigate } = {}) {
       else openSheetLink(rerender);
     }, ''),
     item('refresh', 'Reload from server', 'Force a fresh download of all data', async () => {
+      if (hasPending()) return toast('Push or discard queued changes first', 'err');
       try { await sync(); toast('Reloaded', 'ok'); rerender(); } catch (e) { toast(e.message, 'err'); }
     }),
     item('trash', 'Clear local cache', 'Does not delete anything from Google Sheets', async () => {
@@ -181,17 +202,35 @@ export function render({ onNavigate } = {}) {
   ));
 
   /* About ----------------------------------------------------------------- */
+  const backend = state.backendVersion;
+  const outdated = backend && compareVersions(backend, '1.1.0') < 0;
   body.appendChild(h('div', { class: 'section-title' }, 'About'));
   body.appendChild(h('div', { class: 'card' },
+    outdated ? h('div', { class: 'banner warn', style: { marginBottom: '12px' } },
+      h('span', { html: icon('alert') }),
+      h('div', { class: 'grow' },
+        `Apps Script v${backend} is deployed. Paste the new Code.gs and redeploy (Manage deployments → New version) to make Push send everything in one request.`)) : null,
     h('div', { class: 'kv' }, h('span', { class: 'k' }, 'Version'), h('span', { class: 'v' }, VERSION)),
-    h('div', { class: 'kv' }, h('span', { class: 'k' }, 'Backend'), h('span', { class: 'v truncate', style: { maxWidth: '62%' } }, getEndpoint() ? 'Apps Script connected' : 'Not connected')),
+    h('div', { class: 'kv' }, h('span', { class: 'k' }, 'Backend'), h('span', { class: 'v truncate', style: { maxWidth: '62%' } },
+      !getEndpoint() ? 'Not connected' : (backend ? `Apps Script v${backend}` : 'Apps Script connected'))),
     h('div', { class: 'kv' }, h('span', { class: 'k' }, 'Last sync'), h('span', { class: 'v' }, state.cacheAt ? new Date(state.cacheAt).toLocaleString() : '—')),
+    h('div', { class: 'kv' }, h('span', { class: 'k' }, 'Queued locally'), h('span', { class: 'v' }, `${pendingCount()} change${pendingCount() === 1 ? '' : 's'}`)),
     h('div', { class: 'kv' }, h('span', { class: 'k' }, 'Offline'), h('span', { class: 'v' }, state.offline ? 'Yes (cached data)' : 'No')),
     h('div', { class: 'tiny muted', style: { marginTop: '10px' } },
-      'Data lives in your Google Sheet. This app stores only the Web App URL and a read cache on this device.')
+      'Data lives in your Google Sheet. This app stores the Web App URL, a read cache and your pending edits on this device.')
   ));
 
   return { title: 'Settings', sub: 'Configuration & data', body };
+}
+
+function compareVersions(a, b) {
+  const pa = String(a).split('.').map(Number);
+  const pb = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d;
+  }
+  return 0;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -333,6 +372,10 @@ function exportBackup() {
 }
 
 function restoreBackup(rerender) {
+  if (hasPending()) {
+    toast('Push or discard queued changes before restoring a backup', 'err');
+    return;
+  }
   const input = h('input', { type: 'file', accept: '.json,application/json', style: { display: 'none' } });
   document.body.appendChild(input);
   input.addEventListener('change', async () => {

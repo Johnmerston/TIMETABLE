@@ -226,6 +226,29 @@ window.fetch = function (url, opts) {
     return reply({ ok: true, data, now });
   }
 
+  if (action === 'batch') {
+    const ops = Array.isArray(body.ops) ? body.ops : [];
+    for (const o of ops) {
+      const sheet = o.sheet;
+      if (!data[sheet]) return reply({ ok: false, error: `Unknown sheet ${sheet}` });
+      const keyField = sheet === 'Settings' ? 'key' : 'id';
+      if (o.op === 'delete') {
+        const ids = [].concat(o.ids || []).map(String);
+        data[sheet] = data[sheet].filter((r) => !ids.includes(String(r[keyField])));
+      } else {
+        const rows = Array.isArray(o.row) ? o.row : [o.row];
+        rows.forEach((raw) => {
+          const existing = data[sheet].find((r) => String(r[keyField]) === String(raw[keyField]));
+          const row = { ...(existing || {}), ...raw, createdAt: existing?.createdAt || now, updatedAt: now };
+          if (existing) Object.assign(existing, row);
+          else data[sheet].push(row);
+        });
+      }
+    }
+    save(data);
+    return reply({ ok: true, data, applied: ops.length, now });
+  }
+
   if (action === 'replaceAll') {
     const incoming = body.data || {};
     Object.keys(data).forEach((k) => { if (Array.isArray(incoming[k])) data[k] = incoming[k]; });

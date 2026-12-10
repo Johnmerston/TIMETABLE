@@ -1,7 +1,7 @@
 /* Service worker for the home-screen (PWA) experience.
    Only same-origin GET requests are cached; Apps Script calls are never cached. */
 
-const VERSION = 'tt-v1.0.1';
+const VERSION = 'tt-v1.1.0';
 const SHELL = [
   './',
   './index.html',
