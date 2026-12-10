@@ -191,17 +191,32 @@ export function computeStats({ includeFuture = false, from, to } = {}) {
     let guard = 0;
     while (date <= end && guard++ < 1200) {
       const wd = weekdayOf(date);
+      const past = date <= today;
+      const bucket = bucketFor(date, midsem);
+
+      // Extra classes are counted on any date, including weekends and holidays.
+      let extraHours = 0;
+      const exs = extrasByDate.get(date) || [];
+      if (past) {
+        for (const ex of exs) {
+          const exH = num(ex.hours) || 1;
+          extraHours += exH;
+          addTo(faculty, ex.facultyId, bucket, 'extra', exH);
+          addTo(subjects, ex.subjectId, bucket, 'extra', exH);
+          addTo(units, ex.unitId, bucket, 'extra', exH);
+          addToSubjFac(subjectFaculty, ex.subjectId, ex.facultyId, bucket, exH);
+        }
+      }
+
       if (workingDays.includes(wd)) {
         const hol = holidayFor(date);
         if (hol) {
           holidayCount++;
-          days.push({ date, holiday: true, type: hol.type, label: hol.label, scheduled: 0, missed: 0, sub: 0, extra: 0, teaching: 0 });
+          days.push({ date, holiday: true, type: hol.type, label: hol.label, scheduled: 0, missed: 0, sub: 0, extra: extraHours, teaching: 0 });
         } else {
           teachingDays++;
-          const bucket = bucketFor(date, midsem);
           const overrides = dailyByDate.get(date);
-          let daySched = 0; let dayMissed = 0; let daySub = 0; let dayExtra = 0;
-          const past = date <= today;
+          let daySched = 0; let dayMissed = 0; let daySub = 0; let dayExtra = extraHours;
 
           for (const s of slots) {
             const d = overrides ? overrides.get(s.i) : undefined;
@@ -279,17 +294,6 @@ export function computeStats({ includeFuture = false, from, to } = {}) {
               addTo(units, un, bucket, 'own', hrs);
               addToSubjFac(subjectFaculty, subj, plannedFac, bucket, hrs);
             }
-          }
-
-          const exs = extrasByDate.get(date) || [];
-          for (const ex of exs) {
-            if (!past) continue;
-            const h = num(ex.hours) || 1;
-            dayExtra += h;
-            addTo(faculty, ex.facultyId, bucket, 'extra', h);
-            addTo(subjects, ex.subjectId, bucket, 'extra', h);
-            addTo(units, ex.unitId, bucket, 'extra', h);
-            addToSubjFac(subjectFaculty, ex.subjectId, ex.facultyId, bucket, h);
           }
 
           days.push({ date, holiday: false, scheduled: daySched, missed: dayMissed, sub: daySub, extra: dayExtra });
