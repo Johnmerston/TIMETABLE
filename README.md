@@ -1,0 +1,105 @@
+# Department Timetable
+
+A mobile-first web app for running a department's teaching timetable: weekly templates, date-specific changes, faculty substitutions with an exchange ledger, extra and missed class tracking, and workload analytics — all stored in **your own Google Sheet** through a Google Apps Script web app.
+
+No framework, no build step, no server to pay for. The whole front end is static files, designed to be installed on a phone home screen.
+
+---
+
+## What it does
+
+| Area | Capability |
+| --- | --- |
+| **Today** | Current/next class, swipeable dates, quick actions for edits, substitutions, holidays and extra classes |
+| **Timetable** | Weekly template (Mon–Sat), date view with per-date overrides, faculty/subject colour modes, colour legend |
+| **Trackers** | Faculty, subject and unit statistics split into Before Midsem / After Midsem / Overall, plus the substitution ledger |
+| **Settings** | Working days and hours, lunch break, period length, academic period, faculty, subjects, units, holidays, extra classes, backup and restore |
+
+Data model highlights:
+
+- The weekly timetable is a **template**. Any change made on a date is stored separately and never mutates the template.
+- Lunch is always excluded from teaching hours.
+- A substitution moves hours **out of** the original faculty and **into** the substitute (never double-counted).
+- Holidays, institutional events and "no classes" days are excluded from missed-hour calculations.
+- Extra classes (outside regular hours) are tracked separately from regular hours.
+
+---
+
+## Repository layout
+
+```
+index.html                 app shell
+css/app.css                design system (mobile-first, light/dark)
+js/app.js                  routing, boot, sync lifecycle
+js/api.js                  Apps Script client (changeable endpoint)
+js/store.js                cached state + mutations
+js/stats.js                analytics engine (all tracker maths)
+js/time.js                 dates, times, slot grid
+js/ui.js                   DOM helpers, icons, bottom sheets, toasts
+js/dialogs.js              every editor: slots, substitution, holiday, extra class, forms
+js/views/                  Today, Timetable, Trackers, Settings
+js/mock.js                 optional demo backend (?mock=1)
+apps-script/Code.gs        the complete backend to paste into Apps Script
+sw.js                      service worker (offline shell)
+manifest.webmanifest       PWA manifest
+DEPLOYMENT.md              click-by-click deployment + troubleshooting
+```
+
+---
+
+## Quick start
+
+1. **Deploy the backend** — follow [DEPLOYMENT.md](DEPLOYMENT.md). It takes about five minutes.
+2. **Open the site**, tap **Connect Sheet**, paste the `/exec` URL, tap **Save & sync**.
+3. In **Settings**, set the academic period, then add faculty, subjects and units.
+4. Open **Timetable → Weekly template** and tap slots to build the week.
+5. Use **Today** for daily changes.
+
+### Try it without a sheet
+
+Open `index.html?mock=1` (or `…/?mock=1` on Pages). A demo department is created in the browser only. Nothing is sent anywhere.
+
+---
+
+## Connecting a different account or sheet
+
+The Web App URL is **stored per device**, not in the code. Open **Settings → Connection → Change**, paste the new `/exec` URL, and save. The app clears its cache and loads the new sheet. This is how you switch between different Google accounts, different sheets, or a backup copy.
+
+If you enabled the optional API key, the key field is stored on the device too.
+
+---
+
+## How statistics are counted
+
+For each date in the academic period (start → today, or the whole period with the full-range toggle):
+
+- **Scheduled** — hours a faculty/subject/unit was planned to teach, counted for every working day that is not a holiday. Future dates are only included when computing "remaining" figures.
+- **Taught (own)** — a past class with no substitution and no cancellation.
+- **Substituted in / out** — the substitute gains the hours, the original faculty loses them. Net balance = in − out.
+- **Missed** — a class explicitly cancelled, or any unrecorded past class if you choose *"Count as missed"* in Settings. The default is *"Assume conducted"*, because marking every class daily is unrealistic; use the class card's **Cancel this class** action to record a real miss.
+- **Extra** — extra classes and classes added to a date outside the template.
+
+The engine lives in `js/stats.js`; `apps-script/Code.gs` only stores records, so every tracker is consistent with the same source data.
+
+---
+
+## Local development
+
+Any static server works:
+
+```powershell
+# from the repository root
+python -m http.server 8080
+# or
+npx serve .
+```
+
+Then open `http://localhost:8080/`. ES modules require HTTP, so opening `index.html` directly from disk will not work.
+
+---
+
+## Data safety
+
+- Google Sheets is the source of truth. The app keeps a **read cache** in `localStorage` so the timetable still opens offline; writes are blocked with a clear error when offline.
+- **Settings → Export backup** downloads every sheet as JSON. **Restore backup** replaces the sheet contents.
+- Deletes are soft where it matters: faculty, subjects and units used by records are deactivated instead of removed, so historical hours keep their names and colours.

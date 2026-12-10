@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Department Timetable">
+  <rect width="512" height="512" rx="112" fill="#2563eb"/>
+  <rect x="100" y="118" width="312" height="292" rx="44" fill="#ffffff"/>
+  <path d="M100 162a44 44 0 0 1 44-44h224a44 44 0 0 1 44 44v66H100z" fill="#dbeafe"/>
+  <rect x="160" y="86" width="28" height="66" rx="14" fill="#2563eb"/>
+  <rect x="324" y="86" width="28" height="66" rx="14" fill="#2563eb"/>
+  <g fill="#2563eb">
+    <circle cx="153" cy="261" r="13"/><circle cx="215" cy="261" r="13"/><circle cx="277" cy="261" r="13"/><circle cx="339" cy="261" r="13"/>
+    <circle cx="153" cy="317" r="13"/><circle cx="215" cy="317" r="13"/><circle cx="277" cy="317" r="13"/><circle cx="339" cy="317" r="13"/>
+    <circle cx="153" cy="373" r="13"/><circle cx="215" cy="373" r="13"/><circle cx="277" cy="373" r="13"/><circle cx="339" cy="373" r="13"/>
+  </g>
+</svg>
