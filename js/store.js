@@ -189,10 +189,10 @@ export const byId = (list, id) => (list || []).find((x) => x.id === id);
 export function faculty(id) { return byId(state.data.Faculty, id); }
 export function subject(id) { return byId(state.data.Subjects, id); }
 export function unit(id) { return byId(state.data.Units, id); }
-export function activeFaculty() { return state.data.Faculty.filter((f) => f.active !== false && f.active !== 'FALSE'); }
-export function activeSubjects() { return state.data.Subjects.filter((s) => s.active !== false && s.active !== 'FALSE'); }
+export function activeFaculty() { return state.data.Faculty.filter((f) => f.active !== false && f.active !== 'FALSE' && f.active !== 'false'); }
+export function activeSubjects() { return state.data.Subjects.filter((s) => s.active !== false && s.active !== 'FALSE' && s.active !== 'false'); }
 export function activeUnits(subjectId) {
-  return state.data.Units.filter((u) => (u.active !== false && u.active !== 'FALSE') && (!subjectId || u.subjectId === subjectId));
+  return state.data.Units.filter((u) => (u.active !== false && u.active !== 'FALSE' && u.active !== 'false') && (!subjectId || u.subjectId === subjectId));
 }
 export function facultyName(id) { const f = faculty(id); return f ? f.name : 'Unassigned'; }
 export function subjectName(id) { const s = subject(id); return s ? s.name : 'No subject'; }

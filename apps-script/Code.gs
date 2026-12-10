@@ -427,9 +427,29 @@ function readSheet(name) {
       row[headers[c]] = v === null ? '' : v;
       if (v !== '' && v !== null && v !== undefined) any = true;
     }
-    if (any) out.push(row);
+    if (any) {
+      normalizeRow(name, row);
+      out.push(row);
+    }
   }
   return out;
+}
+
+function normalizeRow(sheet, row) {
+  BOOLEAN_FIELDS.forEach(function (f) {
+    if (!(f in row)) return;
+    var v = row[f];
+    if (v === '' || v === null || v === undefined) { row[f] = true; return; }
+    row[f] = (v === true || v === 'TRUE' || v === 'true' || v === 1 || v === '1');
+  });
+  NUMBER_FIELDS.forEach(function (f) {
+    if (!(f in row)) return;
+    var v = row[f];
+    if (v === '' || v === null || v === undefined) { row[f] = ''; return; }
+    var n = Number(v);
+    row[f] = isNaN(n) ? v : n;
+  });
+  return row;
 }
 
 function formatCellDate(d, field) {
