@@ -4,6 +4,9 @@ A mobile-first web app for running a department's teaching timetable: weekly tem
 
 No framework, no build step, no server to pay for. The whole front end is static files, designed to be installed on a phone home screen.
 
+**Live app:** <https://johnmerston.github.io/TIMETABLE/>  
+**Demo (no sheet needed):** <https://johnmerston.github.io/TIMETABLE/?mock=1>
+
 ---
 
 ## What it does
