@@ -17,6 +17,7 @@ import {
 import { defaultRowFor, dailyRowFor } from './stats.js';
 import { normalizeEndpoint, looksLikeSheetUrl, getEndpoint } from './api.js';
 import { parseSchedule, matchFaculty, cleanFacultyName } from './schedule-import.js';
+import { compareVersions } from './store.js';
 
 /* -------------------------------------------------------------------------- */
 export function openPasteSchedule({ date = todayKey(), onApplied } = {}) {
@@ -254,7 +255,6 @@ export function openPasteSchedule({ date = todayKey(), onApplied } = {}) {
 
     if (e.match?.status === 'ambiguous' && !e.skipped) status.push(h('span', { class: 'chip warn' }, 'Multiple matches'));
     if (e.facultyId === '__new__' && !e.skipped) status.push(h('span', { class: 'chip warn' }, 'New faculty'));
-    if (e.match?.status === 'none' && !e.skipped) status.push(h('span', { class: 'chip danger' }, 'Not in list'));
 
     const card = h('div', { class: 'card', style: { padding: '11px', opacity: e.skipped ? '.55' : '1' } },
       h('div', { class: 'row between', style: { gap: '6px' } },
@@ -281,6 +281,9 @@ export function openPasteSchedule({ date = todayKey(), onApplied } = {}) {
   applyBtn.addEventListener('click', async () => {
     const valid = entries.filter((e) => !e.skipped);
     if (!valid.length) return toast('Nothing to apply', 'err');
+    if (valid.some((e) => e.subUnitId) && state.backendVersion && compareVersions(state.backendVersion, '1.2.0') < 0) {
+      return toast(`Apps Script v${state.backendVersion} is deployed. Update Code.gs to v1.2.0 to store sub-units.`, 'err', 6000);
+    }
     if (valid.some((e) => !e.aligned)) return toast('Some entries do not line up with the period grid', 'err');
     if (valid.some((e) => !e.facultyId || !e.unitId || (e.facultyId === '__new__' && !e.name))) return toast('Resolve every entry first', 'err');
 

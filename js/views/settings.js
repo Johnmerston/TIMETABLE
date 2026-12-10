@@ -6,6 +6,7 @@ import {
   state, saveSettings, saveRows, deleteRows, activeFaculty, activeSubjects,
   faculty, subject, unit, facultyColor, subjectColor, facultyName, subjectName,
   period, clearCache, sync, isConfigured, hasPending, pendingCount, pushPending, discardPending,
+  compareVersions,
 } from '../store.js';
 import { call, getEndpoint, looksLikeSheetUrl } from '../api.js';
 import {
@@ -206,13 +207,13 @@ export function render({ onNavigate } = {}) {
 
   /* About ----------------------------------------------------------------- */
   const backend = state.backendVersion;
-  const outdated = backend && compareVersions(backend, '1.1.0') < 0;
+  const outdated = backend && compareVersions(backend, '1.2.0') < 0;
   body.appendChild(h('div', { class: 'section-title' }, 'About'));
   body.appendChild(h('div', { class: 'card' },
     outdated ? h('div', { class: 'banner warn', style: { marginBottom: '12px' } },
       h('span', { html: icon('alert') }),
       h('div', { class: 'grow' },
-        `Apps Script v${backend} is deployed. Paste the new Code.gs and redeploy (Manage deployments → New version) to make Push send everything in one request.`)) : null,
+        `Apps Script v${backend} is deployed. Paste the new Code.gs, run setupDatabase once, then redeploy as a new version. Until then, sub-units and one-request push are not fully supported.`)) : null,
     h('div', { class: 'kv' }, h('span', { class: 'k' }, 'Version'), h('span', { class: 'v' }, VERSION)),
     h('div', { class: 'kv' }, h('span', { class: 'k' }, 'Backend'), h('span', { class: 'v truncate', style: { maxWidth: '62%' } },
       !getEndpoint() ? 'Not connected' : (backend ? `Apps Script v${backend}` : 'Apps Script connected'))),
@@ -226,15 +227,6 @@ export function render({ onNavigate } = {}) {
   return { title: 'Settings', sub: 'Configuration & data', body };
 }
 
-function compareVersions(a, b) {
-  const pa = String(a).split('.').map(Number);
-  const pb = String(b).split('.').map(Number);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] || 0) - (pb[i] || 0);
-    if (d) return d;
-  }
-  return 0;
-}
 
 /* -------------------------------------------------------------------------- */
 function connectionCard(rerender) {

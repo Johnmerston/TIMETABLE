@@ -10,7 +10,7 @@ import {
   activeUnits, faculty, subject, unit, facultyName, subjectName, facultyColor,
   subjectColor, period, holidaysOn, dayStatus,
   hasPending, pendingCount, pushPending, clearPending,
-  topLevelUnits, subUnitsOf, unitsForFaculty, unitPath, isSubUnit,
+  topLevelUnits, subUnitsOf, unitsForFaculty, unitPath, isSubUnit, compareVersions,
 } from './store.js';
 import {
   buildSlots, weekdayOf, parseHM, toHM, fmtTime, fmtRange, fmtDateLong, fmtDateMed,
@@ -734,6 +734,9 @@ export function openUnitForm({ id = null, subjectId = '', parentUnitId = '', onS
     if (!subjSel.value) return toast('Choose a subject', 'err');
     const nm = name.value.trim();
     if (!nm) return toast('Enter a unit name', 'err');
+    if (parentSel.value && state.backendVersion && compareVersions(state.backendVersion, '1.2.0') < 0) {
+      return toast(`Apps Script v${state.backendVersion} is deployed. Update Code.gs to v1.2.0 before adding sub-units.`, 'err', 6000);
+    }
     busyBtn(saveBtn, saveRows('Units', [{
       id: u?.id || uid('unit'), subjectId: subjSel.value, name: nm,
       facultyId: facSel.value, parentUnitId: parentSel.value || '',

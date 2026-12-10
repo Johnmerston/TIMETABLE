@@ -393,6 +393,16 @@ export function discardPending() {
   return hadCache;
 }
 
+export function compareVersions(a, b) {
+  const pa = String(a || '0').split('.').map(Number);
+  const pb = String(b || '0').split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
 export function uid(prefix) {
   return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -446,8 +456,7 @@ export function unitDisplay(unitId, subUnitId) {
 
 /* Units a faculty member is responsible for. A sub-unit assignment implies
    responsibility for its parent unit. */
-export function unitsForFaculty(facultyId) {
-  return topLevelUnits().filter((u) => String(u.facultyId) === String(facultyId)
+export function unitsForFaculty(facultyId) {  return topLevelUnits().filter((u) => String(u.facultyId) === String(facultyId)
     || subUnitsOf(u.id).some((su) => String(su.facultyId) === String(facultyId)));
 }
 
