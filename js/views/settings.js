@@ -15,7 +15,7 @@ import {
 import { fmtDateMed, fmtRange, fmtTime, todayKey, parseHM, DAY_NAMES } from '../time.js';
 import { buildSlots } from '../time.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 
 export function render({ onNavigate } = {}) {
   const body = h('div', {});
@@ -81,12 +81,15 @@ export function render({ onNavigate } = {}) {
     const list = h('div', { class: 'list' });
     subjects.forEach((sub) => {
       const c = sub.color || '#94a3b8';
-      const units = state.data.Units.filter((u) => u.subjectId === sub.id);
+      const units = state.data.Units.filter((u) => u.subjectId === sub.id && !u.parentUnitId);
+      const subUnits = state.data.Units.filter((u) => u.subjectId === sub.id && u.parentUnitId);
       list.appendChild(h('button', { class: 'list-item', onClick: () => openSubjectSheet(sub.id, rerender) },
         h('span', { class: 'dot', style: { background: c, width: '12px', height: '12px' } }),
         h('div', { class: 'grow' },
           h('div', { class: 't' }, sub.name, h('span', { class: 'd', style: { marginLeft: '6px' } }, sub.code || '')),
-          h('div', { class: 'd' }, units.length ? `${units.length} unit${units.length > 1 ? 's' : ''} · ${units.map((u) => u.name).join(', ').slice(0, 46)}` : 'No units yet')),
+          h('div', { class: 'd' }, units.length
+            ? `${units.length} unit${units.length > 1 ? 's' : ''}${subUnits.length ? ` · ${subUnits.length} sub-units` : ''} · ${units.map((u) => u.name).join(', ').slice(0, 40)}`
+            : 'No units yet')),
         h('span', { class: 'chev' }, h('span', { html: icon('chevronRight') }))
       ));
     });
@@ -310,17 +313,34 @@ function openColorModeSheet(rerender) {
 function openSubjectSheet(subjectId, rerender) {
   const s = subject(subjectId);
   if (!s) return;
-  const units = state.data.Units.filter((u) => u.subjectId === subjectId);
+  const units = state.data.Units.filter((u) => u.subjectId === subjectId && !u.parentUnitId)
+    .sort((a, b) => (Number(a.sort) || 99) - (Number(b.sort) || 99) || String(a.name).localeCompare(String(b.name)));
+  const subCount = state.data.Units.filter((u) => u.subjectId === subjectId && u.parentUnitId).length;
+
+  const itemRow = (u, indent = false, addHint = false) => h('button', {
+    class: 'list-item',
+    style: indent ? { paddingLeft: '30px', background: 'color-mix(in srgb, var(--bg-sunken) 45%, transparent)' } : {},
+    onClick: () => { handle.close(); openUnitForm({ id: u.id, onSaved: rerender }); },
+  },
+    h('span', { class: 'dot', style: { background: facultyColor(u.facultyId), width: '11px', height: '11px' } }),
+    h('div', { class: 'grow' },
+      h('div', { class: 't', style: indent ? { fontSize: '13px' } : {} }, u.name),
+      h('div', { class: 'd' }, facultyName(u.facultyId))),
+    h('span', { class: 'chev' }, h('span', { html: icon('chevronRight') }))
+  );
 
   const list = h('div', { class: 'list' });
   units.forEach((u) => {
-    const c = facultyColor(u.facultyId);
-    list.appendChild(h('button', { class: 'list-item', onClick: () => { handle.close(); openUnitForm({ id: u.id, onSaved: rerender }); } },
-      h('span', { class: 'dot', style: { background: c, width: '11px', height: '11px' } }),
-      h('div', { class: 'grow' },
-        h('div', { class: 't' }, u.name),
-        h('div', { class: 'd' }, facultyName(u.facultyId))),
-      h('span', { class: 'chev' }, h('span', { html: icon('chevronRight') }))
+    list.appendChild(itemRow(u));
+    const children = state.data.Units.filter((x) => String(x.parentUnitId) === String(u.id));
+    children.forEach((su) => list.appendChild(itemRow(su, true)));
+    list.appendChild(h('button', {
+      class: 'list-item',
+      style: { paddingLeft: '30px', background: 'transparent' },
+      onClick: () => { handle.close(); openUnitForm({ subjectId, parentUnitId: u.id, onSaved: rerender }); },
+    },
+      h('span', { class: 'small muted', style: { width: '11px', textAlign: 'center' } }, '+'),
+      h('div', { class: 'grow' }, h('div', { class: 'd' }, `Add sub-unit under ${u.name}`))
     ));
   });
   if (!units.length) list.appendChild(h('div', { class: 'list-item' }, h('div', { class: 'grow small muted' }, 'No units added yet')));
@@ -330,7 +350,7 @@ function openSubjectSheet(subjectId, rerender) {
     body: frag(
       h('div', { class: 'row', style: { gap: '8px', marginBottom: '12px' } },
         h('span', { class: 'dot', style: { background: s.color } }),
-        h('div', { class: 'grow small muted' }, s.code || 'No code', ' · ', `${units.length} units`),
+        h('div', { class: 'grow small muted' }, s.code || 'No code', ' · ', `${units.length} units`, subCount ? ` · ${subCount} sub-units` : ''),
         h('button', { class: 'btn sm', onClick: () => { handle.close(); openSubjectForm({ id: s.id, onSaved: rerender }); } }, 'Edit subject')
       ),
       h('div', { class: 'section-title', style: { marginTop: 0 } }, 'Units'),

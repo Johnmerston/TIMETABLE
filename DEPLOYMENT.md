@@ -111,6 +111,19 @@ If you skip this step the app still works: it detects the older API and sends ea
 
 ---
 
+## Upgrading to sub-units (v1.2.0)
+
+Sub-units add three columns: `parentUnitId` on `Units` and `subUnitId` on `Default_Timetable`, `Daily_Timetable`, `Substitutions` and `Extra_Classes`.
+
+1. Replace `Code.gs` with the current version.
+2. In the editor, run **`setupDatabase`** once. New columns are **appended**, and existing rows are kept — it reports “Upgraded (new columns added)”.
+3. **Deploy → Manage deployments → pencil → Version: New version → Deploy.**
+4. Reload the app.
+
+Nothing else is required. Records written before the upgrade simply have a blank sub-unit.
+
+---
+
 ## Real-world use in the sheet
 
 The **Timetable** menu in the spreadsheet offers:

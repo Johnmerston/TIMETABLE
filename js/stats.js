@@ -114,6 +114,7 @@ export function resolveDay(date) {
         assignment: {
           subjectId: d.subjectId || tpl?.subjectId,
           unitId: d.unitId || tpl?.unitId,
+          subUnitId: d.subUnitId || tpl?.subUnitId || '',
           facultyId: d.facultyId || tpl?.facultyId,
           note: d.note,
         },
@@ -125,6 +126,7 @@ export function resolveDay(date) {
     const assignment = {
       subjectId: src.subjectId,
       unitId: src.unitId,
+      subUnitId: src.subUnitId || '',
       facultyId: src.facultyId,
       note: src.note || '',
       added: !tpl && !!d,
@@ -162,11 +164,17 @@ export function computeStats({ includeFuture = false, from, to } = {}) {
   const faculty = new Map();
   const subjects = new Map();
   const units = new Map();
+  const subUnits = new Map();
   const pairs = new Map();
   const subjectFaculty = new Map();
   const days = [];
   let teachingDays = 0;
   let holidayCount = 0;
+
+  const addUnitHours = (unitId, subUnitId, bucket, field, h) => {
+    addTo(units, unitId, bucket, field, h);
+    if (subUnitId) addTo(subUnits, subUnitId, bucket, field, h);
+  };
 
   const tplByDaySlot = new Map();
   state.data.Default_Timetable.forEach((r) => tplByDaySlot.set(`${Number(r.day)}:${Number(r.slotIndex)}`, r));
@@ -203,7 +211,7 @@ export function computeStats({ includeFuture = false, from, to } = {}) {
           extraHours += exH;
           addTo(faculty, ex.facultyId, bucket, 'extra', exH);
           addTo(subjects, ex.subjectId, bucket, 'extra', exH);
-          addTo(units, ex.unitId, bucket, 'extra', exH);
+          addUnitHours(ex.unitId, ex.subUnitId, bucket, 'extra', exH);
           addToSubjFac(subjectFaculty, ex.subjectId, ex.facultyId, bucket, exH);
         }
       }
@@ -227,16 +235,17 @@ export function computeStats({ includeFuture = false, from, to } = {}) {
               const fac = d.facultyId || tpl?.facultyId;
               const subj = d.subjectId || tpl?.subjectId;
               const un = d.unitId || tpl?.unitId;
+              const subUn = d.subUnitId || tpl?.subUnitId || '';
               if (fac || subj) {
                 daySched += hrs;
                 addTo(faculty, fac, bucket, 'scheduled', hrs);
                 addTo(subjects, subj, bucket, 'scheduled', hrs);
-                addTo(units, un, bucket, 'scheduled', hrs);
+                addUnitHours(un, subUn, bucket, 'scheduled', hrs);
                 if (past) {
                   dayMissed += hrs;
                   addTo(faculty, fac, bucket, 'missed', hrs);
                   addTo(subjects, subj, bucket, 'missed', hrs);
-                  addTo(units, un, bucket, 'missed', hrs);
+                  addUnitHours(un, subUn, bucket, 'missed', hrs);
                   addTo(faculty, fac, bucket, 'cancelled', hrs);
                 }
               }
@@ -249,6 +258,7 @@ export function computeStats({ includeFuture = false, from, to } = {}) {
             const plannedFac = src.facultyId;
             const subj = src.subjectId;
             const un = src.unitId;
+            const subUn = src.subUnitId || '';
             const added = !tpl && !!d;
 
             if (added) {
@@ -256,7 +266,7 @@ export function computeStats({ includeFuture = false, from, to } = {}) {
                 dayExtra += hrs;
                 addTo(faculty, plannedFac, bucket, 'extra', hrs);
                 addTo(subjects, subj, bucket, 'extra', hrs);
-                addTo(units, un, bucket, 'extra', hrs);
+                addUnitHours(un, subUn, bucket, 'extra', hrs);
                 addToSubjFac(subjectFaculty, subj, plannedFac, bucket, hrs);
               }
               continue;
@@ -265,7 +275,7 @@ export function computeStats({ includeFuture = false, from, to } = {}) {
             daySched += hrs;
             addTo(faculty, plannedFac, bucket, 'scheduled', hrs);
             addTo(subjects, subj, bucket, 'scheduled', hrs);
-            addTo(units, un, bucket, 'scheduled', hrs);
+            addUnitHours(un, subUn, bucket, 'scheduled', hrs);
             if (!past) continue;
 
             if (sub) {
@@ -274,7 +284,7 @@ export function computeStats({ includeFuture = false, from, to } = {}) {
               addTo(faculty, plannedFac, bucket, 'subOut', hrs);
               addTo(faculty, subFac, bucket, 'subIn', hrs);
               addTo(subjects, subj, bucket, 'own', hrs);
-              addTo(units, un, bucket, 'own', hrs);
+              addUnitHours(un, sub.subUnitId || subUn, bucket, 'own', hrs);
               addToSubjFac(subjectFaculty, subj, subFac, bucket, hrs);
               const key = [plannedFac, subFac].sort().join('|');
               let p = pairs.get(key);
@@ -287,11 +297,11 @@ export function computeStats({ includeFuture = false, from, to } = {}) {
               dayMissed += hrs;
               addTo(faculty, plannedFac, bucket, 'missed', hrs);
               addTo(subjects, subj, bucket, 'missed', hrs);
-              addTo(units, un, bucket, 'missed', hrs);
+              addUnitHours(un, subUn, bucket, 'missed', hrs);
             } else {
               addTo(faculty, plannedFac, bucket, 'own', hrs);
               addTo(subjects, subj, bucket, 'own', hrs);
-              addTo(units, un, bucket, 'own', hrs);
+              addUnitHours(un, subUn, bucket, 'own', hrs);
               addToSubjFac(subjectFaculty, subj, plannedFac, bucket, hrs);
             }
           }
@@ -315,6 +325,7 @@ export function computeStats({ includeFuture = false, from, to } = {}) {
   const facultyOut = finalize(faculty);
   const subjectsOut = finalize(subjects);
   const unitsOut = finalize(units);
+  const subUnitsOut = finalize(subUnits);
   // Pair ledger with both directions.
   const pairList = [];
   pairs.forEach((p, key) => {
@@ -332,6 +343,7 @@ export function computeStats({ includeFuture = false, from, to } = {}) {
     faculty: facultyOut,
     subjects: subjectsOut,
     units: unitsOut,
+    subUnits: subUnitsOut,
     subjectFaculty: Array.from(subjectFaculty.values()),
     pairs: pairList,
     days,
@@ -404,7 +416,7 @@ export function groupDayItems(items) {
   for (const it of items) {
     const a = it.assignment;
     const fac = it.sub ? it.sub.substituteFacultyId : a?.facultyId;
-    const key = a ? [a.subjectId, a.unitId || '', fac || '', it.status].join('|') : null;
+    const key = a ? [a.subjectId, a.unitId || '', a.subUnitId || '', fac || '', it.status].join('|') : null;
     if (cur && key && key === cur.key && it.start === cur.end) {
       cur.end = it.end;
       cur.hours += (it.end - it.start) / 60;

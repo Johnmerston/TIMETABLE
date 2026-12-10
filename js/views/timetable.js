@@ -1,6 +1,6 @@
 import { h, frag, icon, toast, emptyState, fmtHours, inkOn, alpha, openSheet } from '../ui.js';
 import {
-  state, facultyName, subjectName, unit, facultyColor, subjectColor, isConfigured,
+  state, facultyName, subjectName, unit, unitDisplay, facultyColor, subjectColor, isConfigured,
   activeSubjects, activeFaculty, saveSettings,
 } from '../store.js';
 import {
@@ -9,6 +9,7 @@ import {
 } from '../time.js';
 import { resolveDay, weeklyTemplate, groupDayItems } from '../stats.js';
 import { openSlotEditor, openClassActions, openDayActions, openHoliday } from '../dialogs.js';
+import { openPasteSchedule } from '../paste-schedule.js';
 
 let mode = 'week';            // 'week' | 'day'
 let selected = todayKey();
@@ -98,7 +99,7 @@ function weekView(colorMode, onNavigate) {
           h('span', { class: 't' }, fmtTime(s.start)),
           h('span', { class: 'stack grow', style: { gap: 0 } },
             h('span', { class: 's truncate' }, subjectName(rec.subjectId)),
-            h('span', { class: 'tiny muted truncate' }, `${unit(rec.unitId)?.name || ''} · ${facultyName(rec.facultyId)}`)),
+            h('span', { class: 'tiny muted truncate' }, `${unitDisplay(rec.unitId, rec.subUnitId)} · ${facultyName(rec.facultyId)}`)),
           h('span', { class: 'dot', style: { background: c } })
         ));
       } else {
@@ -197,7 +198,7 @@ function dayView(colorMode, onNavigate) {
         h('span', { class: 'meta' },
           h('span', { class: 'dot', style: { background: c } }),
           h('span', { class: 'truncate' }, facultyName(fac)),
-          a.unitId ? h('span', { class: 'truncate muted' }, ` · ${unit(a.unitId)?.name || ''}`) : null),
+          a.unitId ? h('span', { class: 'truncate muted' }, ` · ${unitDisplay(a.unitId, a.subUnitId)}`) : null),
         h('span', { class: 'row', style: { gap: '5px', flexWrap: 'wrap' } },
           cancelled ? h('span', { class: 'flag missed' }, 'CANCELLED') : null,
           it.status === 'substituted' ? h('span', { class: 'flag sub' }, `SUB FOR ${facultyName(it.sub.originalFacultyId)}`) : null,
@@ -223,8 +224,9 @@ function dayView(colorMode, onNavigate) {
     });
   }
 
-  wrap.appendChild(h('div', { class: 'row', style: { gap: '7px', marginTop: '12px' } },
+  wrap.appendChild(h('div', { class: 'row', style: { gap: '7px', marginTop: '12px', flexWrap: 'wrap' } },
     h('button', { class: 'btn sm', onClick: () => openDayActions({ date: selected, onChanged: () => onNavigate?.('timetable', { force: true }) }) }, h('span', { html: icon('sliders') }), 'Day actions'),
+    h('button', { class: 'btn sm', onClick: () => openPasteSchedule({ date: selected, onApplied: (d) => { selected = d; onNavigate?.('timetable', { force: true }); } }) }, h('span', { html: icon('copy') }), 'Paste schedule'),
     h('button', { class: 'btn sm', onClick: () => { selected = todayKey(); onNavigate?.('timetable', { force: true }); } }, 'Today')
   ));
 

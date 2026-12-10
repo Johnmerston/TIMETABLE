@@ -10,6 +10,7 @@ import {
   activeUnits, faculty, subject, unit, facultyName, subjectName, facultyColor,
   subjectColor, period, holidaysOn, dayStatus,
   hasPending, pendingCount, pushPending, clearPending,
+  topLevelUnits, subUnitsOf, unitsForFaculty, unitPath, isSubUnit,
 } from './store.js';
 import {
   buildSlots, weekdayOf, parseHM, toHM, fmtTime, fmtRange, fmtDateLong, fmtDateMed,
@@ -26,67 +27,135 @@ const busyBtn = (btn, promise, label = 'Saving…') => {
 };
 
 /* --------------------------------------------------------------------------
-   Assignment picker: subject → unit → faculty
+   Assignment picker — faculty first, then the subjects/units they handle,
+   then an optional sub-unit (left blank unless explicitly chosen).
 -------------------------------------------------------------------------- */
-export function assignmentPicker({ subjectId = '', unitId = '', facultyId = '' } = {}) {
+export function assignmentPicker({ subjectId = '', unitId = '', facultyId = '', subUnitId = '' } = {}) {
   const facList = activeFaculty();
-  const subList = activeSubjects();
 
-  const subjSel = selectEl(
-    [{ value: '', label: subList.length ? 'Select subject…' : 'No subjects yet' },
-      ...subList.map((s) => ({ value: s.id, label: s.name }))],
-    subjectId
-  );
-
-  const unitSel = h('select', { class: 'input' });
   const facSel = selectEl(
-    [{ value: '', label: 'Select faculty…' },
+    [{ value: '', label: facList.length ? 'Select faculty…' : 'No faculty yet' },
       ...facList.map((f) => ({ value: f.id, label: f.name }))],
     facultyId
   );
 
-  function fillUnits(preferredUnit, preferredFaculty) {
-    const list = activeUnits(subjSel.value);
-    unitSel.innerHTML = '';
-    const none = document.createElement('option');
-    none.value = '';
-    none.textContent = list.length ? 'Select unit…' : 'No units for this subject';
-    unitSel.appendChild(none);
-    list.forEach((u) => {
-      const o = document.createElement('option');
-      o.value = u.id;
-      o.textContent = u.name;
-      if (String(u.id) === String(preferredUnit)) o.selected = true;
-      unitSel.appendChild(o);
-    });
-    if (preferredUnit) unitSel.value = preferredUnit;
-    if (preferredFaculty) facSel.value = preferredFaculty;
+  const allToggle = h('input', { type: 'checkbox' });
+  const unitSel = h('select', { class: 'input' });
+  const subSel = h('select', { class: 'input' });
+  const subField = field('Sub-unit', subSel, 'Optional — leave blank unless you want to record it for this date.');
+  const hint = h('div', { class: 'hint' });
+  let showAll = false;
+
+  function facultyUnits(fid) {
+    if (!fid) return [];
+    return showAll ? topLevelUnits() : unitsForFaculty(fid);
   }
 
-  subjSel.addEventListener('change', () => {
-    fillUnits('', '');
-    const u = activeUnits(subjSel.value)[0];
-    if (u && u.facultyId) facSel.value = u.facultyId;
-  });
-  unitSel.addEventListener('change', () => {
-    const u = unit(unitSel.value);
-    if (u && u.facultyId) facSel.value = u.facultyId;
+  function fillUnits(preferredUnit) {
+    let list = facultyUnits(facSel.value);
+    // Editing an existing record whose unit is not in this faculty's preset:
+    // show every unit so the current assignment is never silently dropped.
+    if (preferredUnit && !list.some((u) => String(u.id) === String(preferredUnit))) {
+      showAll = true;
+      allToggle.checked = true;
+      list = facultyUnits(facSel.value);
+    }
+    unitSel.innerHTML = '';
+
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = list.length ? 'Select unit…' : 'No units for this faculty';
+    unitSel.appendChild(placeholder);
+
+    const groups = new Map();
+    list.forEach((u) => {
+      if (!groups.has(u.subjectId)) groups.set(u.subjectId, []);
+      groups.get(u.subjectId).push(u);
+    });
+    const manySubjects = groups.size > 1;
+    groups.forEach((items, subjId) => {
+      const og = document.createElement('optgroup');
+      og.label = subjectName(subjId);
+      items.forEach((u) => {
+        const o = document.createElement('option');
+        o.value = u.id;
+        o.textContent = manySubjects ? `${subjectName(u.subjectId)} · ${u.name}` : u.name;
+        og.appendChild(o);
+      });
+      unitSel.appendChild(og);
+    });
+
+    if (preferredUnit && list.some((u) => String(u.id) === String(preferredUnit))) {
+      unitSel.value = preferredUnit;
+    } else if (!preferredUnit && list.length === 1) {
+      // "unless that faculty handles only that subject and unit in preset"
+      unitSel.value = list[0].id;
+    } else {
+      unitSel.value = '';
+    }
+
+    if (facSel.value && list.length === 0) {
+      hint.textContent = 'This faculty has no units assigned. Tick “Show all units”, or add units in Settings.';
+    } else if (showAll) {
+      hint.textContent = 'Showing every unit, including ones assigned to another faculty.';
+    } else if (list.length > 1) {
+      hint.textContent = `${list.length} units available for this faculty.`;
+    } else {
+      hint.textContent = '';
+    }
+
+    fillSubUnits(preferredUnit && unitSel.value === preferredUnit ? subUnitId : '');
+  }
+
+  function fillSubUnits(preferredSub) {
+    subSel.innerHTML = '';
+    const children = subUnitsOf(unitSel.value);
+    const blank = document.createElement('option');
+    blank.value = '';
+    blank.textContent = children.length ? '— (leave blank)' : 'No sub-units';
+    subSel.appendChild(blank);
+    children.forEach((su) => {
+      const o = document.createElement('option');
+      o.value = su.id;
+      o.textContent = su.name;
+      if (String(su.id) === String(preferredSub)) o.selected = true;
+      subSel.appendChild(o);
+    });
+    if (preferredSub && children.some((su) => String(su.id) === String(preferredSub))) subSel.value = preferredSub;
+    subField.style.display = children.length ? '' : 'none';
+  }
+
+  facSel.addEventListener('change', () => fillUnits(''));
+  unitSel.addEventListener('change', () => fillSubUnits(''));
+  allToggle.addEventListener('change', () => {
+    showAll = allToggle.checked;
+    const current = unitSel.value;
+    fillUnits(current);
   });
 
-  fillUnits(unitId, facultyId);
+  fillUnits(unitId);
 
   const el = h('div', {},
-    field('Subject', subjSel),
-    field('Unit', unitSel),
-    field('Faculty', facSel, 'Prefilled from the unit, change if a different faculty is taking it.')
+    field('Faculty', facSel, 'Choose who teaches first; the unit list follows their presets.'),
+    h('label', { class: 'row', style: { gap: '8px', fontSize: '12.5px', padding: '0 2px 9px', color: 'var(--ink-2)' } },
+      allToggle, 'Show all units'),
+    field('Subject & unit', unitSel),
+    hint,
+    subField
   );
 
   return {
     el,
-    get: () => ({ subjectId: subjSel.value, unitId: unitSel.value, facultyId: facSel.value }),
-    set: ({ subjectId: s, unitId: u, facultyId: f }) => {
-      subjSel.value = s || '';
-      fillUnits(u || '', f || '');
+    get: () => ({
+      facultyId: facSel.value,
+      unitId: unitSel.value,
+      subUnitId: subSel.value,
+      subjectId: unit(unitSel.value)?.subjectId || '',
+    }),
+    set: ({ facultyId: f, unitId: u, subUnitId: s }) => {
+      if (f) facSel.value = f;
+      fillUnits(u || '');
+      if (s) { subSel.value = s; }
     },
   };
 }
@@ -107,6 +176,7 @@ export function openSlotEditor({ date, slotIndex, template = false, onSaved } = 
     subjectId: (daily && daily.type === 'override' ? daily.subjectId : '') || tpl?.subjectId || '',
     unitId: (daily && daily.type === 'override' ? daily.unitId : '') || tpl?.unitId || '',
     facultyId: (daily && daily.type === 'override' ? daily.facultyId : '') || tpl?.facultyId || '',
+    subUnitId: (daily && daily.type === 'override' ? daily.subUnitId : '') || tpl?.subUnitId || '',
   };
 
   const picker = assignmentPicker(initial);
@@ -129,7 +199,7 @@ export function openSlotEditor({ date, slotIndex, template = false, onSaved } = 
     picker.el,
     field('Note', noteInput),
     !template && tpl ? h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
-      'Template for this slot: ', subjectName(tpl.subjectId), tpl.unitId ? ` · ${unit(tpl.unitId)?.name || ''}` : '', ' · ', facultyName(tpl.facultyId)) : null
+      'Template for this slot: ', subjectName(tpl.subjectId), tpl.unitId ? ` · ${unitPath(tpl.unitId)}` : '', tpl.subUnitId ? ` · ${unit(tpl.subUnitId)?.name}` : '', ' · ', facultyName(tpl.facultyId)) : null
   );
 
   const saveBtn = h('button', { class: 'btn primary' }, 'Save');
@@ -143,20 +213,19 @@ export function openSlotEditor({ date, slotIndex, template = false, onSaved } = 
 
   saveBtn.addEventListener('click', () => {
     const v = picker.get();
-    if (!v.subjectId) return toast('Choose a subject', 'err');
-    if (!v.unitId) return toast('Choose a unit', 'err');
     if (!v.facultyId) return toast('Choose a faculty member', 'err');
+    if (!v.unitId) return toast('Choose a subject and unit', 'err');
 
     const rows = template
       ? [{
         id: `tpl_${wd}_${slot.i}`, day: wd, slotIndex: slot.i,
         start: toHM(slot.start), end: toHM(slot.end),
-        subjectId: v.subjectId, unitId: v.unitId, facultyId: v.facultyId,
+        subjectId: v.subjectId, unitId: v.unitId, facultyId: v.facultyId, subUnitId: v.subUnitId || '',
       }]
       : [{
         id: `dly_${date}_${slot.i}`, date, slotIndex: slot.i,
         start: toHM(slot.start), end: toHM(slot.end), type: 'override',
-        subjectId: v.subjectId, unitId: v.unitId, facultyId: v.facultyId,
+        subjectId: v.subjectId, unitId: v.unitId, facultyId: v.facultyId, subUnitId: v.subUnitId || '',
         note: noteInput.value.trim(),
       }];
 
@@ -208,6 +277,7 @@ export function openSubstitution({ date, slotIndex, onSaved } = {}) {
   const originalId = existing ? existing.originalFacultyId : src.facultyId;
   const subjId = existing ? existing.subjectId : src.subjectId;
   const unitId = existing ? existing.unitId : src.unitId;
+  const subUnitId = existing ? existing.subUnitId : src.subUnitId;
 
   const candidates = activeFaculty().filter((f) => f.id !== originalId);
   const subSel = selectEl(
@@ -229,7 +299,7 @@ export function openSubstitution({ date, slotIndex, onSaved } = {}) {
       h('div', { class: 'row between' },
         h('div', {},
           h('div', { class: 'strong' }, subjectName(subjId)),
-          h('div', { class: 'small muted' }, unit(unitId)?.name || '', ' · ', fmtDateMed(date), ' · ', fmtRange(slot.start, slot.end))),
+          h('div', { class: 'small muted' }, unitPath(unitId), subUnitId ? ` › ${unit(subUnitId)?.name || ''}` : '', ' · ', fmtDateMed(date), ' · ', fmtRange(slot.start, slot.end))),
         h('span', { class: 'chip brand' }, durationLabel((slot.end - slot.start) / 60 * 60))
       ),
       h('hr', { class: 'hr' }),
@@ -254,7 +324,7 @@ export function openSubstitution({ date, slotIndex, onSaved } = {}) {
       id: existing?.id || `subs_${date}_${slot.i}`,
       date, slotIndex: slot.i, start: toHM(slot.start), end: toHM(slot.end),
       hours, originalFacultyId: originalId, substituteFacultyId: subId,
-      subjectId: subjId, unitId: unitId, reason: reason.value.trim(),
+      subjectId: subjId, unitId: unitId, subUnitId: subUnitId || '', reason: reason.value.trim(),
     }]), 'Saving…')
       .then(() => { toast('Substitution recorded', 'ok'); handle.close(true); if (onSaved) onSaved(); })
       .catch((e) => toast(e.message, 'err'));
@@ -361,13 +431,13 @@ export function openExtraClass({ date = todayKey(), onSaved } = {}) {
     const d = document.getElementById('extra-date')?.value || date;
     const s = parseHM(start.value); const e = parseHM(end.value);
     if (!d) return toast('Choose a date', 'err');
-    if (!v.subjectId) return toast('Choose a subject', 'err');
     if (!v.facultyId) return toast('Choose faculty', 'err');
+    if (!v.unitId) return toast('Choose a subject and unit', 'err');
     if (!(e > s)) return toast('End time must be after start time', 'err');
     busyBtn(saveBtn, saveRows('Extra_Classes', [{
       id: uid('ext'), date: d, start: toHM(s), end: toHM(e),
       hours: (e - s) / 60, facultyId: v.facultyId, subjectId: v.subjectId,
-      unitId: v.unitId, note: note.value.trim(),
+      unitId: v.unitId, subUnitId: v.subUnitId || '', note: note.value.trim(),
     }]), 'Saving…')
       .then(() => { toast('Extra class added', 'ok'); handle.close(true); if (onSaved) onSaved(); })
       .catch((err) => toast(err.message, 'err'));
@@ -397,7 +467,7 @@ export function openClassActions({ item, date, colorMode = 'faculty', onChanged,
         h('span', { style: { width: '5px', alignSelf: 'stretch', borderRadius: '999px', background: c } }),
         h('div', { class: 'grow' },
           h('div', { class: 'strong' }, subjectName(a.subjectId)),
-          h('div', { class: 'small muted' }, unit(a.unitId)?.name || 'No unit', ' · ', fmtRange(slot.start, slot.end)),
+          h('div', { class: 'small muted' }, unitPath(a.unitId) || 'No unit', a.subUnitId ? ` › ${unit(a.subUnitId)?.name || ''}` : '', ' · ', fmtRange(slot.start, slot.end)),
           h('div', { class: 'small', style: { marginTop: '3px' } },
             h('span', { class: 'dot', style: { background: facultyColor(isSub ? item.sub.substituteFacultyId : a.facultyId), display: 'inline-block', marginRight: '5px' } }),
             isSub ? `${facultyName(item.sub.substituteFacultyId)} (for ${facultyName(item.sub.originalFacultyId)})` : facultyName(a.facultyId)))
@@ -426,7 +496,7 @@ export function openClassActions({ item, date, colorMode = 'faculty', onChanged,
           const ops = [saveRows('Daily_Timetable', [{
             id: `dly_${date}_${slot.i}`, date, slotIndex: slot.i,
             start: toHM(slot.start), end: toHM(slot.end), type: 'cancel',
-            subjectId: a.subjectId, unitId: a.unitId, facultyId: a.facultyId, note: '',
+            subjectId: a.subjectId, unitId: a.unitId, subUnitId: a.subUnitId || '', facultyId: a.facultyId, note: '',
           }])];
           if (item.sub) ops.push(deleteRows('Substitutions', [item.sub.id]));
           Promise.all(ops).then(() => { toast('Class cancelled', 'ok'); onChanged?.(); }).catch((e) => toast(e.message, 'err'));
@@ -609,13 +679,35 @@ export function openSubjectForm({ id = null, onSaved } = {}) {
 /* --------------------------------------------------------------------------
    Unit form
 -------------------------------------------------------------------------- */
-export function openUnitForm({ id = null, subjectId = '', onSaved } = {}) {
+export function openUnitForm({ id = null, subjectId = '', parentUnitId = '', onSaved } = {}) {
   const u = id ? unit(id) : null;
+  const hasChildren = !!(u && state.data.Units.some((x) => String(x.parentUnitId) === String(u.id)));
   const subjSel = selectEl(
     [{ value: '', label: 'Select subject…' }, ...activeSubjects().map((s) => ({ value: s.id, label: s.name }))],
     u?.subjectId || subjectId
   );
-  const name = inputEl({ value: u?.name || '', placeholder: 'e.g. Unit 1 — Introduction', maxlength: 100 });
+  const name = inputEl({ value: u?.name || '', placeholder: 'e.g. Unit 1 — Introduction / Part A', maxlength: 100 });
+
+  const parentSel = h('select', { class: 'input' });
+  function fillParents() {
+    const list = topLevelUnits(subjSel.value).filter((x) => !u || String(x.id) !== String(u.id));
+    parentSel.innerHTML = '';
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = 'None — top-level unit';
+    parentSel.appendChild(none);
+    list.forEach((x) => {
+      const o = document.createElement('option');
+      o.value = x.id;
+      o.textContent = x.name;
+      parentSel.appendChild(o);
+    });
+    const wanted = parentUnitId || u?.parentUnitId || '';
+    if (wanted && list.some((x) => String(x.id) === String(wanted))) parentSel.value = wanted;
+  }
+  fillParents();
+  subjSel.addEventListener('change', fillParents);
+
   const facSel = selectEl(
     [{ value: '', label: 'Unassigned' }, ...activeFaculty().map((f) => ({ value: f.id, label: f.name }))],
     u?.facultyId || ''
@@ -624,10 +716,15 @@ export function openUnitForm({ id = null, subjectId = '', onSaved } = {}) {
 
   const body = frag(
     field('Subject', subjSel),
+    field('Parent unit', parentSel, hasChildren
+      ? 'This unit has sub-units, so it must stay top-level.'
+      : 'Leave as “None” for a normal unit, or choose a parent to make this a sub-unit.'),
     field('Unit name', name),
-    field('Assigned faculty', facSel),
+    field('Assigned faculty', facSel, 'A sub-unit can have a different faculty from its parent.'),
     field('Display order', sort, 'Optional, lower numbers appear first')
   );
+
+  if (hasChildren) { parentSel.disabled = true; parentSel.value = ''; }
 
   const saveBtn = h('button', { class: 'btn primary' }, u ? 'Save changes' : 'Add unit');
   const delBtn = u ? h('button', { class: 'btn danger' }, 'Delete') : h('button', { class: 'btn ghost' }, 'Cancel');
@@ -639,7 +736,8 @@ export function openUnitForm({ id = null, subjectId = '', onSaved } = {}) {
     if (!nm) return toast('Enter a unit name', 'err');
     busyBtn(saveBtn, saveRows('Units', [{
       id: u?.id || uid('unit'), subjectId: subjSel.value, name: nm,
-      facultyId: facSel.value, sort: sort.value === '' ? '' : Number(sort.value), active: true,
+      facultyId: facSel.value, parentUnitId: parentSel.value || '',
+      sort: sort.value === '' ? '' : Number(sort.value), active: true,
     }]), 'Saving…')
       .then(() => { toast('Unit saved', 'ok'); handle.close(true); onSaved?.(); })
       .catch((e) => toast(e.message, 'err'));
@@ -647,11 +745,19 @@ export function openUnitForm({ id = null, subjectId = '', onSaved } = {}) {
 
   delBtn.addEventListener('click', async () => {
     if (!u) { handle.close(); return; }
-    const used = state.data.Default_Timetable.some((r) => r.unitId === u.id) ||
-      state.data.Daily_Timetable.some((r) => r.unitId === u.id) ||
-      state.data.Extra_Classes.some((r) => r.unitId === u.id);
+    const children = state.data.Units.filter((x) => String(x.parentUnitId) === String(u.id));
+    const used = children.length > 0 ||
+      state.data.Default_Timetable.some((r) => r.unitId === u.id || r.subUnitId === u.id) ||
+      state.data.Daily_Timetable.some((r) => r.unitId === u.id || r.subUnitId === u.id) ||
+      state.data.Extra_Classes.some((r) => r.unitId === u.id || r.subUnitId === u.id);
     if (used) {
-      const ok = await confirmDialog({ title: 'Deactivate unit?', message: 'It is used in the timetable. It will be hidden from pickers but records stay intact.', confirmText: 'Deactivate', danger: true });
+      const ok = await confirmDialog({
+        title: 'Deactivate unit?',
+        message: children.length
+          ? 'This unit has sub-units. Deactivating it hides it from pickers; the sub-units stay in the records.'
+          : 'It is used in the timetable. It will be hidden from pickers but records stay intact.',
+        confirmText: 'Deactivate', danger: true,
+      });
       if (!ok) return;
       busyBtn(delBtn, saveRows('Units', [{ ...u, active: false }]), 'Working…')
         .then(() => { toast('Unit deactivated', 'ok'); handle.close(true); onSaved?.(); })

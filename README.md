@@ -13,13 +13,15 @@ No framework, no build step, no server to pay for. The whole front end is static
 
 | Area | Capability |
 | --- | --- |
-| **Today** | Current/next class, swipeable dates, quick actions for edits, substitutions, holidays and extra classes |
+| **Today** | Current/next class, swipeable dates, quick actions for edits, substitutions, holidays, extra classes and **pasting a day's schedule** |
 | **Timetable** | Weekly template (Mon–Sat), date view with per-date overrides, faculty/subject colour modes, colour legend |
 | **Trackers** | Faculty, subject and unit statistics split into Before Midsem / After Midsem / Overall, plus the substitution ledger |
 | **Settings** | Working days and hours, lunch break, period length, academic period, faculty, subjects, units, holidays, extra classes, backup and restore |
 
 Data model highlights:
 
+- **Subjects → units → optional sub-units.** A sub-unit can be assigned to a different faculty from its parent. Units are nested one level deep.
+- **Faculty first.** When editing a class you pick the faculty member, then only the units they handle appear. If they handle exactly one unit it is selected automatically. A sub-unit field is always present when a unit has sub-units and stays **blank by default** — record it per day when you want the detail.
 - The weekly timetable is a **template**. Any change made on a date is stored separately and never mutates the template.
 - Lunch is always excluded from teaching hours.
 - A substitution moves hours **out of** the original faculty and **into** the substitute (never double-counted).
@@ -44,6 +46,36 @@ The queue is per device: another phone sees your changes only after you push.
 
 ---
 
+## Pasting a day's schedule
+
+Class reps circulate the day's timetable as text. Instead of editing every hour, tap **Paste schedule** on the Today screen (or in Timetable → Date view) and paste it exactly as received:
+
+```
+11th December (Friday)
+Lecture schedule
+
+09:00 am - 11:00 am
+Dr. Pranav Vyas Sir
+(MB-BT)
+
+11:00 am - 12:00 am
+Dr. Devarshi ma'am
+(MB-BT-BSc)
+```
+
+The app:
+
+- ignores everything in brackets (batch codes) and WhatsApp bold markers,
+- reads both `09:00 am - 11:00 am` and `9 – 11` styles, and treats `12:00 am` after an am start as noon,
+- detects the date from the first line and offers to apply there,
+- matches names after dropping `Dr./Prof.` and `Sir/ma'am`, including partial names and initials,
+- shows a preview with a faculty picker, the subject/unit for whoever teaches, an optional **blank** sub-unit, and per-entry signs of trouble (unknown name, ambiguous match, times that do not line up with your period grid),
+- writes everything as daily overrides for that date, staged locally, so you still push once.
+
+Names not in your faculty list can be created on the spot from the preview. Slots on that date not covered by the paste can optionally be cleared (they then count as missed).
+
+---
+
 ## Repository layout
 
 ```
@@ -56,6 +88,8 @@ js/stats.js                analytics engine (all tracker maths)
 js/time.js                 dates, times, slot grid
 js/ui.js                   DOM helpers, icons, bottom sheets, toasts
 js/dialogs.js              every editor: slots, substitution, holiday, extra class, forms
+js/schedule-import.js      parser + faculty matcher for pasted day schedules
+js/paste-schedule.js       paste/preview/apply dialog
 js/views/                  Today, Timetable, Trackers, Settings
 js/mock.js                 optional demo backend (?mock=1)
 apps-script/Code.gs        the complete backend to paste into Apps Script
@@ -97,6 +131,7 @@ For each date in the academic period (start → today, or the whole period with 
 - **Substituted in / out** — the substitute gains the hours, the original faculty loses them. Net balance = in − out.
 - **Missed** — a class explicitly cancelled, or any unrecorded past class if you choose *"Count as missed"* in Settings. The default is *"Assume conducted"*, because marking every class daily is unrealistic; use the class card's **Cancel this class** action to record a real miss.
 - **Extra** — extra classes and classes added to a date outside the template.
+- **Sub-unit hours** — when a daily record carries a sub-unit, its hours roll into the parent unit and also appear as a sub-unit breakdown in the Unit tracker. Sub-units are optional and blank unless you record one.
 
 The engine lives in `js/stats.js`; `apps-script/Code.gs` only stores records, so every tracker is consistent with the same source data.
 

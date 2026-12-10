@@ -52,10 +52,20 @@ function seed() {
       // Different units of the same subject are handled by different faculty.
       const fac = faculty[(si * 2 + u) % faculty.length];
       units.push({
-        id: `unit_${si + 1}_${u + 1}`, subjectId: id, name: `Unit ${u + 1}`,
+        id: `unit_${si + 1}_${u + 1}`, subjectId: id, name: `Unit ${u + 1}`, parentUnitId: '',
         facultyId: fac.id, sort: u + 1, active: true, createdAt: now, updatedAt: now,
       });
     }
+  });
+
+  // Demo of sub-units handled by a different faculty from the parent unit.
+  units.push({
+    id: 'unit_1_1_a', subjectId: subjects[0].id, parentUnitId: 'unit_1_1', name: 'Part A',
+    facultyId: faculty[1].id, sort: 1, active: true, createdAt: now, updatedAt: now,
+  });
+  units.push({
+    id: 'unit_1_1_b', subjectId: subjects[0].id, parentUnitId: 'unit_1_1', name: 'Part B',
+    facultyId: faculty[0].id, sort: 2, active: true, createdAt: now, updatedAt: now,
   });
 
   const slots = [
@@ -67,7 +77,7 @@ function seed() {
     slots.forEach(([start, end], si) => {
       const subjIndex = (day * 3 + si) % subjects.length;
       const subj = subjects[subjIndex];
-      const list = units.filter((u) => u.subjectId === subj.id);
+      const list = units.filter((u) => u.subjectId === subj.id && !u.parentUnitId);
       const un = list[(day + si) % list.length];
       template.push({
         id: `tpl_${day}_${si}`, day, slotIndex: si, start, end,

@@ -20,7 +20,7 @@
  * Script properties) and the frontend will send it as `key` on every request.
  */
 
-var APP_VERSION = '1.1.0';
+var APP_VERSION = '1.2.0';
 var API_KEY_PROPERTY = 'API_KEY';
 var LOCK_TIMEOUT_MS = 30000;
 
@@ -28,11 +28,11 @@ var SCHEMA = {
   Settings: ['key', 'value', 'updatedAt'],
   Faculty: ['id', 'name', 'short', 'color', 'maxWeeklyHours', 'active', 'createdAt', 'updatedAt'],
   Subjects: ['id', 'name', 'code', 'color', 'active', 'createdAt', 'updatedAt'],
-  Units: ['id', 'subjectId', 'name', 'facultyId', 'sort', 'active', 'createdAt', 'updatedAt'],
-  Default_Timetable: ['id', 'day', 'slotIndex', 'start', 'end', 'subjectId', 'unitId', 'facultyId', 'createdAt', 'updatedAt'],
-  Daily_Timetable: ['id', 'date', 'slotIndex', 'start', 'end', 'type', 'subjectId', 'unitId', 'facultyId', 'note', 'createdAt', 'updatedAt'],
-  Substitutions: ['id', 'date', 'slotIndex', 'start', 'end', 'hours', 'originalFacultyId', 'substituteFacultyId', 'subjectId', 'unitId', 'reason', 'createdAt', 'updatedAt'],
-  Extra_Classes: ['id', 'date', 'start', 'end', 'hours', 'facultyId', 'subjectId', 'unitId', 'note', 'createdAt', 'updatedAt'],
+  Units: ['id', 'subjectId', 'name', 'facultyId', 'sort', 'active', 'createdAt', 'updatedAt', 'parentUnitId'],
+  Default_Timetable: ['id', 'day', 'slotIndex', 'start', 'end', 'subjectId', 'unitId', 'facultyId', 'createdAt', 'updatedAt', 'subUnitId'],
+  Daily_Timetable: ['id', 'date', 'slotIndex', 'start', 'end', 'type', 'subjectId', 'unitId', 'facultyId', 'note', 'createdAt', 'updatedAt', 'subUnitId'],
+  Substitutions: ['id', 'date', 'slotIndex', 'start', 'end', 'hours', 'originalFacultyId', 'substituteFacultyId', 'subjectId', 'unitId', 'reason', 'createdAt', 'updatedAt', 'subUnitId'],
+  Extra_Classes: ['id', 'date', 'start', 'end', 'hours', 'facultyId', 'subjectId', 'unitId', 'note', 'createdAt', 'updatedAt', 'subUnitId'],
   Holidays: ['id', 'dateStart', 'dateEnd', 'type', 'label', 'createdAt', 'updatedAt'],
   Academic_Periods: ['id', 'label', 'yearStart', 'midsem', 'yearEnd', 'createdAt', 'updatedAt']
 };
@@ -389,6 +389,17 @@ function validateRow(sheet, row, db, errors, index) {
       requireField('subjectId', 'subject');
       if (row.subjectId && !findById(db.Subjects, row.subjectId)) errors.push(prefix + 'subject does not exist');
       if (row.facultyId && !findById(db.Faculty, row.facultyId)) errors.push(prefix + 'faculty does not exist');
+      if (row.parentUnitId) {
+        var parent = findById(db.Units, row.parentUnitId);
+        if (!parent) errors.push(prefix + 'parent unit does not exist');
+        else {
+          if (String(parent.id) === String(row.id)) errors.push(prefix + 'a unit cannot be its own parent');
+          if (parent.parentUnitId) errors.push(prefix + 'units can only be nested one level deep');
+          if (parent.subjectId && row.subjectId && String(parent.subjectId) !== String(row.subjectId)) errors.push(prefix + 'a sub-unit must belong to the same subject as its parent');
+        }
+        var children = db.Units.filter(function (u) { return String(u.parentUnitId) === String(row.id); });
+        if (children.length) errors.push(prefix + 'a unit with sub-units cannot itself become a sub-unit');
+      }
       break;
 
     case 'Default_Timetable':
@@ -399,6 +410,8 @@ function validateRow(sheet, row, db, errors, index) {
       if (row.subjectId && !findById(db.Subjects, row.subjectId)) errors.push(prefix + 'subject does not exist');
       if (row.unitId && !findById(db.Units, row.unitId)) errors.push(prefix + 'unit does not exist');
       if (row.facultyId && !findById(db.Faculty, row.facultyId)) errors.push(prefix + 'faculty does not exist');
+      validateUnitSubject(row, db, errors, prefix);
+      validateSubUnit(row, db, errors, prefix);
       break;
 
     case 'Daily_Timetable':
@@ -408,6 +421,8 @@ function validateRow(sheet, row, db, errors, index) {
       if (row.subjectId && !findById(db.Subjects, row.subjectId)) errors.push(prefix + 'subject does not exist');
       if (row.unitId && !findById(db.Units, row.unitId)) errors.push(prefix + 'unit does not exist');
       if (row.facultyId && !findById(db.Faculty, row.facultyId)) errors.push(prefix + 'faculty does not exist');
+      validateUnitSubject(row, db, errors, prefix);
+      validateSubUnit(row, db, errors, prefix);
       break;
 
     case 'Substitutions':
@@ -418,6 +433,8 @@ function validateRow(sheet, row, db, errors, index) {
       if (row.hours !== '' && Number(row.hours) <= 0) errors.push(prefix + 'hours must be greater than zero');
       if (row.originalFacultyId && !findById(db.Faculty, row.originalFacultyId)) errors.push(prefix + 'original faculty does not exist');
       if (row.substituteFacultyId && !findById(db.Faculty, row.substituteFacultyId)) errors.push(prefix + 'substitute faculty does not exist');
+      validateUnitSubject(row, db, errors, prefix);
+      validateSubUnit(row, db, errors, prefix);
       break;
 
     case 'Extra_Classes':
@@ -428,6 +445,8 @@ function validateRow(sheet, row, db, errors, index) {
       if (row.facultyId && !findById(db.Faculty, row.facultyId)) errors.push(prefix + 'faculty does not exist');
       if (row.subjectId && !findById(db.Subjects, row.subjectId)) errors.push(prefix + 'subject does not exist');
       if (row.unitId && !findById(db.Units, row.unitId)) errors.push(prefix + 'unit does not exist');
+      validateUnitSubject(row, db, errors, prefix);
+      validateSubUnit(row, db, errors, prefix);
       break;
 
     case 'Holidays':
@@ -452,6 +471,24 @@ function validateSlotFields(row, errors, prefix) {
   if (row.slotIndex === '' || isNaN(Number(row.slotIndex)) || Number(row.slotIndex) < 0) errors.push(prefix + 'slotIndex is required');
   if (row.start && !/^\d{1,2}:\d{2}$/.test(row.start)) errors.push(prefix + 'start must be HH:MM');
   if (row.end && !/^\d{1,2}:\d{2}$/.test(row.end)) errors.push(prefix + 'end must be HH:MM');
+}
+
+function validateUnitSubject(row, db, errors, prefix) {
+  if (!row.unitId) return;
+  var u = findById(db.Units, row.unitId);
+  if (u && row.subjectId && String(u.subjectId) !== String(row.subjectId)) {
+    errors.push(prefix + 'unit does not belong to the selected subject');
+  }
+}
+
+function validateSubUnit(row, db, errors, prefix) {
+  if (!row.subUnitId) return;
+  var su = findById(db.Units, row.subUnitId);
+  if (!su) { errors.push(prefix + 'sub-unit does not exist'); return; }
+  if (!su.parentUnitId) { errors.push(prefix + 'subUnitId must point to a sub-unit'); return; }
+  if (row.unitId && String(su.parentUnitId) !== String(row.unitId)) {
+    errors.push(prefix + 'sub-unit does not belong to the selected unit');
+  }
 }
 
 function assertUnique(sheet, index) {
@@ -628,6 +665,7 @@ function jsonOut(obj) {
 function setupDatabase() {
   var ss = spreadsheet();
   var created = [];
+  var migrated = [];
 
   Object.keys(SCHEMA).forEach(function (name) {
     var sh = ss.getSheetByName(name);
@@ -635,7 +673,7 @@ function setupDatabase() {
       sh = ss.insertSheet(name);
       created.push(name);
     }
-    ensureHeaders(sh, SCHEMA[name]);
+    if (migrateSheet(sh, name)) migrated.push(name);
   });
 
   // Seed default settings only when a key is absent.
@@ -670,10 +708,16 @@ function setupDatabase() {
     sheet.setFrozenRows(1);
   });
 
-  if (created.length) {
-    try { SpreadsheetApp.getUi().alert('Database ready.\nCreated: ' + created.join(', ')); } catch (e) { /* not interactive */ }
+  if (created.length || migrated.length) {
+    try {
+      SpreadsheetApp.getUi().alert(
+        'Database ready.' +
+        (created.length ? '\nCreated: ' + created.join(', ') : '') +
+        (migrated.length ? '\nUpgraded (new columns added): ' + migrated.join(', ') : '')
+      );
+    } catch (e) { /* not interactive */ }
   }
-  return { ok: true, created: created };
+  return { ok: true, created: created, migrated: migrated };
 }
 
 function ensureHeaders(sh, headers) {
@@ -686,6 +730,39 @@ function ensureHeaders(sh, headers) {
   if (needsWrite) {
     sh.getRange(1, 1, 1, headers.length).setValues([headers]);
   }
+}
+
+/**
+ * Brings an existing worksheet up to the current schema without losing rows.
+ * New columns are appended at the end of SCHEMA, so a migration is a remap by
+ * header name; missing fields simply become blank.
+ */
+function migrateSheet(sh, name) {
+  var headers = SCHEMA[name];
+  var values = sh.getDataRange().getValues();
+  if (!values.length) { ensureHeaders(sh, headers); return false; }
+
+  var current = values[0].map(function (v) { return String(v).trim(); });
+  var missing = false;
+  for (var i = 0; i < headers.length; i++) {
+    if (current.indexOf(headers[i]) === -1) { missing = true; break; }
+  }
+  if (!missing) return false;
+
+  var rows = [];
+  for (var r = 1; r < values.length; r++) {
+    var raw = values[r];
+    var obj = {};
+    var any = false;
+    for (var c = 0; c < current.length; c++) {
+      if (!current[c]) continue;
+      obj[current[c]] = raw[c];
+      if (raw[c] !== '' && raw[c] !== null && raw[c] !== undefined) any = true;
+    }
+    if (any) rows.push(obj);
+  }
+  writeSheet(name, rows);
+  return true;
 }
 
 function resetDatabase() {

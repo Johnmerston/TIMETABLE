@@ -1,7 +1,7 @@
 /* Service worker for the home-screen (PWA) experience.
    Only same-origin GET requests are cached; Apps Script calls are never cached. */
 
-const VERSION = 'tt-v1.1.0';
+const VERSION = 'tt-v1.2.0';
 const SHELL = [
   './',
   './index.html',
@@ -14,6 +14,8 @@ const SHELL = [
   './js/time.js',
   './js/stats.js',
   './js/dialogs.js',
+  './js/schedule-import.js',
+  './js/paste-schedule.js',
   './js/views/today.js',
   './js/views/timetable.js',
   './js/views/trackers.js',

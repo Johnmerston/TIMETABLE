@@ -180,15 +180,23 @@ function subjectList(stats, full, onNavigate) {
       h('div', { class: 'num' }, h('b', {}, fmtHours(completed)), h('span', {}, 'completed'))
     );
 
-    const units = state.data.Units.filter((u) => u.subjectId === s.id);
+    const units = state.data.Units.filter((u) => u.subjectId === s.id && !u.parentUnitId);
     const unitRows = units.map((u) => {
       const ue = stats.units.get(u.id) || { before: zero(), after: zero(), all: zero() };
       const ub = ue[periodKey] || zero();
-      return h('div', { class: 'row between', style: { padding: '6px 0', borderBottom: '1px solid var(--line)' } },
-        h('div', { class: 'grow', style: { minWidth: 0 } },
-          h('div', { class: 'small truncate' }, u.name),
-          h('div', { class: 'tiny muted' }, facultyName(u.facultyId))),
-        h('div', { class: 'small mono' }, `${fmtHours(ub.own + ub.extra)} / ${fmtHours(ub.scheduled)} h`)
+      const subs = state.data.Units.filter((x) => String(x.parentUnitId) === String(u.id));
+      return h('div', { style: { padding: '6px 0', borderBottom: '1px solid var(--line)' } },
+        h('div', { class: 'row between' },
+          h('div', { class: 'grow', style: { minWidth: 0 } },
+            h('div', { class: 'small truncate' }, u.name),
+            h('div', { class: 'tiny muted' }, facultyName(u.facultyId))),
+          h('div', { class: 'small mono' }, `${fmtHours(ub.own + ub.extra)} / ${fmtHours(ub.scheduled)} h`)),
+        subs.length ? h('div', { style: { marginTop: '3px' } },
+          subs.map((su) => {
+            const se = stats.subUnits.get(su.id);
+            const sh = se ? (periodKey === 'all' ? se.all : se[periodKey]) : null;
+            return h('div', { class: 'tiny muted' }, `${su.name}: ${fmtHours((sh?.own || 0) + (sh?.extra || 0))} h`);
+          })) : null
       );
     });
 
@@ -234,7 +242,9 @@ function unitList(stats, full, onNavigate) {
   const subjects = [...state.data.Subjects].sort((a, b) => String(a.name).localeCompare(String(b.name)));
 
   subjects.forEach((s) => {
-    const units = state.data.Units.filter((u) => u.subjectId === s.id).sort((a, b) => (Number(a.sort) || 99) - (Number(b.sort) || 99) || String(a.name).localeCompare(String(b.name)));
+    const units = state.data.Units
+      .filter((u) => u.subjectId === s.id && !u.parentUnitId)
+      .sort((a, b) => (Number(a.sort) || 99) - (Number(b.sort) || 99) || String(a.name).localeCompare(String(b.name)));
     if (!units.length) return;
     wrap.appendChild(h('div', { class: 'section-title', style: { marginTop: '6px' } },
       h('span', {}, s.name), h('span', { class: 'link muted' }, `${units.length} units`)));
@@ -248,6 +258,17 @@ function unitList(stats, full, onNavigate) {
       const remaining = Math.max(0, (fullSched || b.scheduled) - completed);
       const pct = b.scheduled ? Math.min(100, (completed / b.scheduled) * 100) : 0;
       const c = facultyColor(u.facultyId);
+      const subs = state.data.Units.filter((x) => String(x.parentUnitId) === String(u.id));
+      const subRows = subs.map((su) => {
+        const se = stats.subUnits.get(su.id);
+        const sh = se ? (periodKey === 'all' ? se.all : se[periodKey]) : null;
+        return h('div', { class: 'row between', style: { padding: '3px 0' } },
+          h('div', { class: 'tiny', style: { minWidth: 0 } },
+            h('span', { style: { color: 'var(--ink-2)' } }, su.name),
+            h('span', { class: 'muted' }, ` · ${facultyName(su.facultyId)}`)),
+          h('span', { class: 'tiny mono' }, `${fmtHours((sh?.own || 0) + (sh?.extra || 0))} h`)
+        );
+      });
 
       wrap.appendChild(h('div', { class: 'card' },
         h('div', { class: 'row', style: { gap: '10px' } },
@@ -266,7 +287,11 @@ function unitList(stats, full, onNavigate) {
             h('span', {}, `${fmtHours(remaining)} h remaining`),
             b.missed ? h('span', { class: 'danger-text' }, `${fmtHours(b.missed)} h missed`) : h('span', {}, 'On track')
           )
-        )
+        ),
+        subs.length ? h('div', { style: { marginTop: '9px', paddingTop: '6px', borderTop: '1px dashed var(--line)' } },
+          h('div', { class: 'tiny muted', style: { textTransform: 'uppercase', letterSpacing: '.06em', fontWeight: '750', marginBottom: '2px' } }, 'Sub-units'),
+          subRows
+        ) : null
       ));
     });
   });

@@ -3,7 +3,7 @@ import {
   inkOn, alpha, mix,
 } from '../ui.js';
 import {
-  state, facultyName, subjectName, unit, facultyColor, subjectColor,
+  state, facultyName, subjectName, unit, unitDisplay, facultyColor, subjectColor,
   isConfigured, saveRows, deleteRows,
 } from '../store.js';
 import {
@@ -15,6 +15,7 @@ import {
   openSlotEditor, openSubstitution, openHoliday, openExtraClass, openDayActions, openClassActions,
 } from '../dialogs.js';
 import { setMode as setTimetableMode, setDate as setTimetableDate } from './timetable.js';
+import { openPasteSchedule } from '../paste-schedule.js';
 
 let selected = todayKey();
 
@@ -47,7 +48,7 @@ export function render({ onNavigate } = {}) {
     ));
   }
 
-  const quick = h('div', { class: 'row', style: { gap: '7px', margin: '12px 0 4px', overflowX: 'auto', paddingBottom: '2px' } },
+  const quick = h('div', { class: 'row', style: { gap: '7px', margin: '12px 0 4px', flexWrap: 'wrap' } },
     h('button', {
       class: 'btn sm', onClick: () => {
         setTimetableMode('day');
@@ -61,7 +62,14 @@ export function render({ onNavigate } = {}) {
     h('button', { class: 'btn sm', onClick: () => openHoliday({ date: selected, onSaved: () => onNavigate?.('today', { force: true }) }) },
       h('span', { html: icon('flag') }), day.holiday ? 'Edit holiday' : 'Holiday'),
     h('button', { class: 'btn sm', onClick: () => openExtraClass({ date: selected, onSaved: () => onNavigate?.('today', { force: true }) }) },
-      h('span', { html: icon('clock') }), 'Extra class')
+      h('span', { html: icon('clock') }), 'Extra class'),
+    h('button', {
+      class: 'btn sm', style: { background: 'var(--brand-soft)', borderColor: 'transparent', color: 'var(--brand)' },
+      onClick: () => openPasteSchedule({
+        date: selected,
+        onApplied: (d) => { selected = d; onNavigate?.('today', { force: true }); },
+      }),
+    }, h('span', { html: icon('copy') }), 'Paste schedule')
   );
   body.appendChild(quick);
 
@@ -192,9 +200,10 @@ function hero(day, colorMode, onNavigate) {
       }, h('span', { html: icon('chevronRight') }))
     );
   } else {
+    const anyClass = day.items.some((it) => it.assignment);
     nowBox.append(h('div', { class: 'grow' },
-      h('div', { class: 'label' }, 'Timetable'),
-      h('div', { class: 'what' }, 'No classes scheduled'),
+      h('div', { class: 'label' }, anyClass ? 'Done for today' : 'Timetable'),
+      h('div', { class: 'what' }, anyClass ? 'No more classes' : 'No classes scheduled'),
       h('div', { class: 'when' }, day.isWorkingDay ? 'Enjoy the gap' : 'Non-working day')));
   }
 
@@ -236,7 +245,7 @@ function slotCard(g, colorMode, onNavigate) {
   const meta = h('span', { class: 'meta' },
     h('span', { class: 'dot', style: { background: color } }),
     h('span', { class: 'truncate' }, facultyName(fac)),
-    a.unitId ? h('span', { class: 'truncate muted' }, ` · ${unit(a.unitId)?.name || ''}`) : null
+    a.unitId ? h('span', { class: 'truncate muted' }, ` · ${unitDisplay(a.unitId, a.subUnitId)}`) : null
   );
 
   return h('button', {

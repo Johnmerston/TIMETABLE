@@ -5,11 +5,11 @@ export const SHEETS = {
   Settings: ['key', 'value', 'updatedAt'],
   Faculty: ['id', 'name', 'short', 'color', 'maxWeeklyHours', 'active', 'createdAt', 'updatedAt'],
   Subjects: ['id', 'name', 'code', 'color', 'active', 'createdAt', 'updatedAt'],
-  Units: ['id', 'subjectId', 'name', 'facultyId', 'sort', 'active', 'createdAt', 'updatedAt'],
-  Default_Timetable: ['id', 'day', 'slotIndex', 'start', 'end', 'subjectId', 'unitId', 'facultyId', 'createdAt', 'updatedAt'],
-  Daily_Timetable: ['id', 'date', 'slotIndex', 'start', 'end', 'type', 'subjectId', 'unitId', 'facultyId', 'note', 'createdAt', 'updatedAt'],
-  Substitutions: ['id', 'date', 'slotIndex', 'start', 'end', 'hours', 'originalFacultyId', 'substituteFacultyId', 'subjectId', 'unitId', 'reason', 'createdAt', 'updatedAt'],
-  Extra_Classes: ['id', 'date', 'start', 'end', 'hours', 'facultyId', 'subjectId', 'unitId', 'note', 'createdAt', 'updatedAt'],
+  Units: ['id', 'subjectId', 'name', 'facultyId', 'sort', 'active', 'createdAt', 'updatedAt', 'parentUnitId'],
+  Default_Timetable: ['id', 'day', 'slotIndex', 'start', 'end', 'subjectId', 'unitId', 'facultyId', 'createdAt', 'updatedAt', 'subUnitId'],
+  Daily_Timetable: ['id', 'date', 'slotIndex', 'start', 'end', 'type', 'subjectId', 'unitId', 'facultyId', 'note', 'createdAt', 'updatedAt', 'subUnitId'],
+  Substitutions: ['id', 'date', 'slotIndex', 'start', 'end', 'hours', 'originalFacultyId', 'substituteFacultyId', 'subjectId', 'unitId', 'reason', 'createdAt', 'updatedAt', 'subUnitId'],
+  Extra_Classes: ['id', 'date', 'start', 'end', 'hours', 'facultyId', 'subjectId', 'unitId', 'note', 'createdAt', 'updatedAt', 'subUnitId'],
   Holidays: ['id', 'dateStart', 'dateEnd', 'type', 'label', 'createdAt', 'updatedAt'],
   Academic_Periods: ['id', 'label', 'yearStart', 'midsem', 'yearEnd', 'createdAt', 'updatedAt'],
 };
@@ -407,8 +407,58 @@ export function subject(id) { return byId(state.data.Subjects, id); }
 export function unit(id) { return byId(state.data.Units, id); }
 export function activeFaculty() { return state.data.Faculty.filter((f) => f.active !== false && f.active !== 'FALSE' && f.active !== 'false'); }
 export function activeSubjects() { return state.data.Subjects.filter((s) => s.active !== false && s.active !== 'FALSE' && s.active !== 'false'); }
+const isActiveRow = (r) => !(r.active === false || r.active === 'FALSE' || r.active === 'false');
+const bySort = (a, b) => (Number(a.sort) || 999) - (Number(b.sort) || 999) || String(a.name).localeCompare(String(b.name));
+
 export function activeUnits(subjectId) {
-  return state.data.Units.filter((u) => (u.active !== false && u.active !== 'FALSE' && u.active !== 'false') && (!subjectId || u.subjectId === subjectId));
+  return state.data.Units.filter((u) => isActiveRow(u) && (!subjectId || u.subjectId === subjectId));
+}
+
+/* Units can be nested one level: a top-level unit and its sub-units. */
+export function topLevelUnits(subjectId) {
+  return state.data.Units
+    .filter((u) => isActiveRow(u) && !u.parentUnitId && (!subjectId || u.subjectId === subjectId))
+    .sort(bySort);
+}
+
+export function subUnitsOf(unitId) {
+  return state.data.Units
+    .filter((u) => isActiveRow(u) && String(u.parentUnitId) === String(unitId))
+    .sort(bySort);
+}
+
+export function isSubUnit(u) { return !!(u && u.parentUnitId); }
+
+export function unitPath(id) {
+  const u = unit(id);
+  if (!u) return '';
+  const parent = u.parentUnitId ? unit(u.parentUnitId) : null;
+  return parent ? `${parent.name} › ${u.name}` : u.name;
+}
+
+export function unitLabel(id) { return unitPath(id); }
+
+/* "Unit 1 › Part A" when a sub-unit is recorded, otherwise just the unit. */
+export function unitDisplay(unitId, subUnitId) {
+  if (subUnitId) return unitPath(subUnitId);
+  return unitPath(unitId);
+}
+
+/* Units a faculty member is responsible for. A sub-unit assignment implies
+   responsibility for its parent unit. */
+export function unitsForFaculty(facultyId) {
+  return topLevelUnits().filter((u) => String(u.facultyId) === String(facultyId)
+    || subUnitsOf(u.id).some((su) => String(su.facultyId) === String(facultyId)));
+}
+
+export function facultyTeachesUnit(facultyId, unitId) {
+  const u = unit(unitId);
+  if (!u) return false;
+  if (String(u.facultyId) === String(facultyId)) return true;
+  const parentId = u.parentUnitId || u.id;
+  const parent = unit(parentId);
+  if (parent && String(parent.facultyId) === String(facultyId)) return true;
+  return subUnitsOf(parentId).some((su) => String(su.facultyId) === String(facultyId));
 }
 export function facultyName(id) { const f = faculty(id); return f ? f.name : 'Unassigned'; }
 export function subjectName(id) { const s = subject(id); return s ? s.name : 'No subject'; }
